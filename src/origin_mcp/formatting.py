@@ -15,7 +15,7 @@ from mcp_types import CallToolResult, TextContent
 def ok_result(data: dict[str, Any], image_path: Any = None) -> CallToolResult:
     """Build an MCP CallToolResult with JSON text, structured content, and optional PNG preview image(s)."""
     content: list[Any] = [
-        TextContent(type="text", text=json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        TextContent(type="text", text=json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str))
     ]
     paths: list[Any] = []
     if image_path is not None:

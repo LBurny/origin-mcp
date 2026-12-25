@@ -1,43 +1,43 @@
 <?xml version='1.0' encoding='utf-8'?>
 <evaluation>
   <qa_pair>
-    <question>在 MCP 资源 origin://recipes（或工具 origin_plot(plot_type='list')）的内置绘图配方目录中，属于类别 bar_column 且 supports_multi_y 为 True 的配方一共有多少个？只回答整数。</question>
-    <answer>8</answer>
+    <question>工作簿 ThermoBook 中包含若干个工作表（其中有空白表）。请只用只读方式（如 origin_list_windows、origin_inspect、origin_sheet_ops(action='read')）发现它的所有工作表，跳过读取不到数值行的空白表，分别读取每个非空表中长名为 Temp 和 Rh 的列（先用列信息确认它们对应的列字母）。找出 Temp 平均值最低的那个工作表，计算该表中 Rh 列的最大值减去最小值（极差）。只回答极差这个整数。</question>
+    <answer>9</answer>
   </qa_pair>
   <qa_pair>
-    <question>在 MCP 资源 origin://recipes 的内置绘图配方目录中，requires 列表里包含 yerr（Y 误差列）的配方有几个？只回答整数。</question>
-    <answer>2</answer>
+    <question>用只读方式查看工作簿 SpecBook 首个数据工作表的各列信息（origin_inspect 返回的 columns）。找到 designation 为 'YErr' 的列，将它代表的误差角色对应到内置绘图配方 requires 列表里使用的小写角色名（即 'yerr'）。统计内置绘图配方目录（origin_plot(plot_type='list') 或 origin://recipes）中，requires 同时包含角色 'y' 和 'yerr'，且 supports_multi_y 为 True 的配方共有多少个。只回答整数。</question>
+    <answer>1</answer>
   </qa_pair>
   <qa_pair>
-    <question>在 MCP 资源 origin://recipes 的内置绘图配方目录中，category 为 polar_special 且 supports_multi_y 为 False 的配方数量是多少？只回答整数。</question>
-    <answer>5</answer>
+    <question>使用只读工具 origin_search_templates，以默认 include_internal=False、每页 limit=20、query='line' 分页搜索模板。分别读取第 1 页（offset=0）和第 2 页（offset=20）。第 2 页 items 中排在第一位的模板（即全部匹配结果里 1 基第 21 个）的精确 name（区分大小写）是什么？只回答该模板 name。</question>
+    <answer>TERNARYLine</answer>
   </qa_pair>
   <qa_pair>
-    <question>在 MCP 资源 origin://recipes 的内置绘图配方目录中，category 为 statistical、requires 里包含 color（颜色映射列）且 supports_multi_y 为 False 的配方，其精确的 key 字符串是什么？只回答该 key。</question>
-    <answer>color_mapped_scatter</answer>
+    <question>在 Origin 内置非线性拟合函数目录中（用 origin_fit 传 model='list' 检索，可用 query='Lorentz' 筛选），找出函数名包含 'Lorentz' 且 params 参数名列表同时包含 'y0'、'xc'、'w'、'A' 的模型（满足条件的模型唯一）。只回答该函数的精确 name 字符串。</question>
+    <answer>Lorentz</answer>
   </qa_pair>
   <qa_pair>
-    <question>使用只读工具 origin_search_templates 搜索 query='ternary'（默认 include_internal=False，limit=20 以便一页取全），返回结果 items 里排在第一位的模板 name（注意大小写）是什么？只回答该模板名。</question>
-    <answer>TERNARY</answer>
+    <question>在 Origin 当前工程中找出“总图层数大于 1、且至少有一个图层的 y_scale 为 'log10'”的那个图窗口（先用 origin_list_windows(kind='graph') 列出所有图，再用 origin_inspect 查看各图详情）。读取该图窗口该 log10 纵轴图层的 plots 列表，返回其中第一个元素（第 1 条曲线）的 data_range 字段原样字符串（即该曲线引用的源数据范围）。只回答该 data_range 字符串本身。</question>
+    <answer>[SpecBook]1!(A,C)</answer>
   </qa_pair>
   <qa_pair>
-    <question>使用只读工具 origin_search_templates 搜索 query='windrose'（默认 include_internal=False），满足条件的模板总数 total 是多少？只回答整数。</question>
-    <answer>2</answer>
+    <question>在 SpecBook 工作簿的数据工作表中，先用列信息确认长名为 PeakA 和 Wavenumber 的列各对应哪个列字母。用 origin_sheet_ops(action='read') 按行分页读取（例如每次 max_rows=20 并用返回的 next_start_row 继续），取出 1 基行号第 11 行到第 20 行（含两端）共 10 个数据点；找出这 10 个点里 PeakA 数值最大的那一行，该行的 Wavenumber 值是多少？只回答该 Wavenumber 整数值（不带小数点）。</question>
+    <answer>385</answer>
   </qa_pair>
   <qa_pair>
-    <question>阅读 MCP 资源 origin://cheatsheet 中的 Origin 富文本转义规则：若要在图的轴标题或文字标签中显示希腊字母小写 λ（lambda），应写入哪个转义字符串？只回答该转义字符串本身（含反斜杠）。</question>
-    <answer>\g(l)</answer>
+    <question>当前工程里有一个矩阵对象。请通过 origin_list_windows(kind='matrix') 找到它，再用 origin_inspect(target='matrix', name=...) 读取其 shape 和 xymap（xymap 格式为 [x1, x2, y1, y2]）。假设 X、Y 方向均按格点均匀分布，X 方向步长 dx = (x2 - x1) / (列数 - 1)，Y 方向步长 dy = (y2 - y1) / (行数 - 1)，其中 shape = [行数, 列数]。请计算 dx * dy，只回答该数值（若是整数则不带小数点）。</question>
+    <answer>15</answer>
   </qa_pair>
   <qa_pair>
-    <question>当前 Origin 工程中有一个工作簿名为 ThermoBook。请用只读方式（origin_list_windows、origin_inspect 或 origin_sheet_ops(action='read')）检查它的所有工作表，跳过没有数据行的空白表，比较两个有数据工作表中 B 列数值的最大值；峰值温度更高的那个工作表的 sheet_name 是什么？只回答该工作表名。</question>
-    <answer>Jan_Data</answer>
+    <question>用 origin_inspect 查看图窗口 SimpleScatter 第 1 图层 plots 列表中第 1 条曲线（plot_index 为 0）的 data_range 字段（该曲线引用的源数据范围字符串，例如 [工作簿]工作表!(X列,Y列) 或类似格式，以实际返回为准）。从 data_range 中解析出该曲线使用的 Y 数据列（不要取 X 列），再只读检查该源工作表的 columns 信息，返回这个 Y 列的 units 字符串。只回答该 units 字符串本身。</question>
+    <answer>counts</answer>
   </qa_pair>
   <qa_pair>
-    <question>当前 Origin 工程中有一个图窗口名为 SpecMultiLayer。用只读工具 origin_inspect 查看它的总图层数 n_layers 以及第 1 图层（layer 字段为 1）的曲线数量 n_plots，把这两个整数相加，只回答求和后的整数。</question>
-    <answer>3</answer>
+    <question>在 ThermoBook 工作簿的所有非空月度工作表中（跳过空白表），只读读取每张表的 Day 与 Temp 列（先用列信息确认对应列字母）。对每张表只保留 Day 数值为奇数的行，计算这些行的 Temp 最大值；再比较所有非空表的“奇数日最高温”，找出其中最高的那个工作表，用 origin_inspect 确认并返回它的 sheet_name。只回答该 sheet_name。</question>
+    <answer>Apr_Data</answer>
   </qa_pair>
   <qa_pair>
-    <question>当前 Origin 工程中有一个矩阵对象（可通过 origin_list_windows(kind='matrix') 找到它，再用 origin_inspect(target='matrix', name=...) 查看详情）。它的 z_min 与 z_max 相加的结果是多少？只回答数值（例如 7.5）。</question>
-    <answer>7.75</answer>
+    <question>用 origin_inspect 查看图窗口 SpecMultiLayer 第 1 图层的 y_title 原文（以实际读到的字符串为准）。同时阅读 MCP 资源 origin://cheatsheet 中的希腊字母转义规则，查出小写希腊字母 α（alpha）对应的 Origin 转义写法。将该图层 y_title 原文末尾的大写字母 'A' 替换为这个 α 转义字符串（其余字符、空格均保持不变），只回答替换后的完整字符串本身。</question>
+    <answer>Intensity \g(a)</answer>
   </qa_pair>
 </evaluation>

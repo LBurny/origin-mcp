@@ -467,7 +467,7 @@ def test_03_all_57_recipes_render_live_native_graphs(harness: Harness) -> None:
 
     # All 57 live graphs exist in Origin
     wl = harness.data("origin_list_windows", {"kind": "graph", "limit": 200})
-    win_names = {w["name"] for w in (wl.get("items") or wl.get("windows") or [])}
+    win_names = {w["name"] for w in (wl.get("items") or [])}
     for key, gname in harness.ctx["recipe_graphs"].items():
         assert gname in win_names, f"{key} graph {gname} not found in Origin graph windows"
 
@@ -509,7 +509,7 @@ def test_04_layout_double_y_inset_merge_link_annotate(harness: Harness) -> None:
     shutil.copyfile(r_mg["preview_png"], PNG_DIR / "layout_merge_3.png")
     assert r_mg["keep_source"] is True
     wl = harness.data("origin_list_windows", {"kind": "graph", "limit": 200})
-    names = {w["name"] for w in (wl.get("items") or wl.get("windows") or [])}
+    names = {w["name"] for w in (wl.get("items") or [])}
     assert {g1, g2, g3, g_merged} <= names, "Source graphs must still exist when keep_source=True"
 
     # Link axes on merged

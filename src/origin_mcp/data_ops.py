@@ -131,6 +131,58 @@ def _apply_column_metadata(session: OriginSession, wks: Any, col0: int, *, long_
                 pass
 
 
+def _select_native_sheet(session: OriginSession, wb: Any, current_wks: Any, sheet_arg: Any) -> Any:
+    """Select requested sheet from a native-import workbook.
+
+    `sheet_arg` int is a 0-based worksheet index (per tool schema: 0 = first worksheet);
+    `sheet_arg` str is a worksheet short name (or numeric string index). Uses WBook 0-based
+    indexing (wb[i]) and exact worksheet name comparison rather than ambiguous range strings.
+    """
+    if sheet_arg is None or sheet_arg == "":
+        return current_wks
+    n_sheets = 0
+    try:
+        n_sheets = int(wb.obj.Layers.GetCount())
+    except Exception:
+        n_sheets = 0
+    if isinstance(sheet_arg, str) and not sheet_arg.strip().lstrip("-").isdigit():
+        target_name = sheet_arg.strip()
+        for i in range(n_sheets):
+            try:
+                w = wb[i]
+                if w is not None and str(w.name) == target_name:
+                    return w
+            except Exception:
+                continue
+        try:
+            resolved = session.resolve_sheet(f"{wb.name}!{target_name}")
+            if resolved is not None:
+                return resolved
+        except Exception:
+            pass
+        raise OriginMcpError(
+            f"导入结果的工作簿 '{wb.name}' 中找不到工作表 '{sheet_arg}'",
+            hint=f"该工作簿本次导入后共有 {n_sheets} 个工作表，请检查 Excel 工作表名称后重试",
+        )
+    try:
+        idx0 = int(sheet_arg)
+    except (TypeError, ValueError) as exc:
+        raise OriginMcpError(f"无效的 Excel sheet 参数: {sheet_arg!r}") from exc
+    if idx0 < 0:
+        raise OriginMcpError(f"Excel 工作表序号不能为负数: {idx0}", hint="工作表序号为 0 基索引（0=首个工作表）")
+    if n_sheets <= 0:
+        return current_wks
+    if 0 <= idx0 < n_sheets:
+        try:
+            return wb[idx0]
+        except Exception:
+            return current_wks
+    raise OriginMcpError(
+        f"导入后的工作簿中没有 0 基序号 {idx0} 对应的工作表（本次导入后共 {n_sheets} 个工作表）",
+        hint="工作表序号为 0 基索引（0=首个工作表）；或改用 Excel 工作表名称字符串",
+    )
+
+
 def import_file(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]:
     """Import file into Origin. Mode 'native' uses Origin wks.from_file Data Connector; mode 'columns' writes pre-parsed arrays."""
     session.ensure_connected()
@@ -160,15 +212,9 @@ def import_file(session: OriginSession, params: dict[str, Any]) -> dict[str, Any
     except TypeError:
         ret = wks.from_file(str(fp))
 
-    sheet_index = params.get("sheet")
-    # Excel multi-sheet: if sheet specified and >1 sheets after import or need specific sheet, import selected via wks.from_file dctype?
-    if sheet_index is not None and isinstance(sheet_index, int) and sheet_index > 1:
-        # Origin Data Connector Excel imports all sheets into separate sheets of book by default; pick target sheet if present
-        try:
-            wks_sel = session.resolve_sheet(f"[{wb.name}]{int(sheet_index)}")
-            wks = wks_sel
-        except Exception:
-            pass
+    sheet_arg = params.get("sheet")
+    if sheet_arg is not None and sheet_arg != "":
+        wks = _select_native_sheet(session, wb, wks, sheet_arg)
 
     designations = params.get("designations")
     if designations:
@@ -396,12 +442,17 @@ def sheet_ops(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]:
         start_row = max(0, int(params.get("start_row", 0) or 0))
         max_rows = max(1, min(int(params.get("max_rows", 50) or 50), 1000))
         cols_arg = params.get("cols") if params.get("cols") is not None else params.get("col")
+        ncols_total = int(wks.cols)
         if cols_arg is not None:
             if not isinstance(cols_arg, list):
                 cols_arg = [cols_arg]
             c0s = [int(session.resolve_col(wks, r)) for r in cols_arg]
         else:
-            c0s = list(range(min(int(wks.cols), 30)))
+            c0s = list(range(min(ncols_total, 30)))
+        cols_truncated = bool(cols_arg is None and ncols_total > len(c0s))
+        next_cols: list[str] | None = None
+        if cols_truncated:
+            next_cols = [col_letter(i) for i in range(len(c0s), min(ncols_total, len(c0s) + 30))]
         nrows_total = int(wks.rows)
         k = min(max_rows, max(0, nrows_total - start_row))
         data_cols = {i: wks.to_list(i) for i in c0s}
@@ -412,14 +463,22 @@ def sheet_ops(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]:
                 vals = data_cols[i]
                 rd[col_letter(i)] = clean_value(vals[r]) if r < len(vals) else None
             rows_out.append(rd)
+        next_row = start_row + len(rows_out)
         out.update({
             "start_row": start_row,
             "count": len(rows_out),
             "total_rows": nrows_total,
-            "has_more": (start_row + len(rows_out)) < nrows_total,
-            "columns": [session.col_summary(wks, max_cols=int(wks.cols))[i] for i in c0s],
+            "has_more": next_row < nrows_total,
+            "next_start_row": next_row if next_row < nrows_total else None,
+            "total_cols": ncols_total,
+            "returned_cols": len(c0s),
+            "cols_truncated": cols_truncated,
+            "next_cols": next_cols,
+            "columns": session.col_summary(wks, max_cols=max(1, len(c0s)), cols0=c0s),
             "rows": rows_out,
         })
+        if cols_truncated:
+            out["note"] = f"未传 cols，仅返回前 {len(c0s)}/{ncols_total} 列；后续列可传 cols 参数（参考 next_cols）分批读取"
         return out
 
     if action in ("configure_columns", "config_columns"):

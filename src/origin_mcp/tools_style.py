@@ -18,18 +18,11 @@ def register_style_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         name="origin_format",
         title="图形样式美化与出版预设",
         description=(
-            "修改 Origin 图坐标轴、曲线、图例样式（原生 Origin 属性，用户在 GUI 中仍可继续手动调整）。返回修改后的图层状态和 PNG 预览。\n"
-            "预设 preset: 'origin_default'（默认左下轴内刻度、Times New Roman）、'clean'（四边框内刻度无框图例）、'nature'（Nature 期刊风格左下轴）、'acs'（ACS 风格四边框内刻度）。\n"
-            "绘图默认样式为刻度朝内、英文 Times New Roman、中文宋体；不传 font_family/tick_direction 时不会覆盖这些默认值。\n"
-            "axes 字典常用键: x_title/y_title/z_title, x_scale/y_scale('linear'|'log10'|'ln'|'log2'|'probability'|...), "
-            "x_from/x_to/y_from/y_to 或 x_limits=[min,max]/y_limits=[min,max], x_step/y_step, frame('full'|'left_bottom'|'none'), "
-            "tick_direction('in'|'out'|'inout'|'none'), tick_label_size, title_font_size, axis_line_width, minor_ticks, "
-            "grid('none'|'major'|'minor'|'both'), font_family(默认 'Times New Roman'；中文自动使用宋体), margins({left,right,top,bottom} 页边距%；多图层/合并面板图的预设会自动保留已排好的图层位置，仅显式传 axes.margins 时才调整)。\n"
-            "plots 字典常用键: color('#D62728' 或 'red' 或颜色列表), line_width(pt), line_style('solid'|'dash'|'dot'), "
-            "connection('line'|'scatter'|'spline'|'step_horz'|...), symbol_kind('circle'|'square'|'triangle'|'none'|...), "
-            "symbol_size, symbol_interior('solid'|'open'|'hollow'), transparency(0-100), colormap(如 'Maple.pal'), fill_color。\n"
-            "legend 字典常用键: show(bool), frame(bool), font_size, position('top_right'|'top_left'|'bottom_right'|'bottom_left'|...), xy=[x, y]（指定数据坐标位置）。\n"
-            "layer 默认 'all'（作用于全部图层）；也可传单个图层号 1 或列表 [1,2]。许多便捷键也可直接放顶层参数（x_title, y_scale, line_width 等）。"
+            "修改 Origin 图坐标轴、曲线、图例样式（原生属性，GUI 中仍可继续编辑），返回图层状态与 PNG 预览。\n"
+            "preset 预设：'origin_default'（左下轴内刻度、Times New Roman）、'clean'（四边框内刻度无框图例）、'nature'（Nature 风左下轴）、'acs'（ACS 风四边框内刻度）。"
+            "不传 font_family/tick_direction 时保留默认的刻度朝内与中西文字体（中文自动宋体）。\n"
+            "样式通过 axes / plots / legend 三个字典传入（子键见各参数说明），layer 默认 'all' 作用于全部图层，也可传单个图层号或列表；常用项也支持顶层快捷参数（如 x_title、y_scale、line_color、line_width、x_from/y_to）。\n"
+            "多图层图（merge/双Y/inset）应用预设时自动保留已排好的图层位置，不会把图层压回页边距框；仅显式传 axes.margins 才调整图层边距。"
         ),
         annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
     )
@@ -39,15 +32,15 @@ def register_style_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         layer: Annotated[int | str | list[int], Field(description="作用图层：'all'（默认全部图层）、单个 1 基图层号或图层号列表。")] = "all",
         axes: Annotated[
             dict[str, Any] | None,
-            Field(description="坐标轴样式字典：x_title/y_title/z_title、x_scale/y_scale、x_from/x_to、x_limits=[min,max]、x_step/y_step、frame、tick_direction、tick_label_size、title_font_size、axis_line_width、minor_ticks、grid、font_family、margins、rescale 等。"),
+            Field(description="坐标轴样式字典：x_title/y_title/z_title、x_scale/y_scale、x_from/x_to/y_from/y_to 或 x_limits/y_limits、x_step/y_step、frame、tick_direction、tick_label_size、title_font_size、axis_line_width、minor_ticks、grid、font_family、margins、rescale。"),
         ] = None,
         plots: Annotated[
             dict[str, Any] | None,
-            Field(description="曲线样式字典：color（单色/颜色列表）、line_width、line_style、connection、symbol_kind、symbol_size、symbol_interior、transparency、colormap、fill_color、fill_area、bar_gap、data_labels、plot_index 等。"),
+            Field(description="曲线样式字典：color（单色/列表）、line_width、line_style、connection、symbol_kind、symbol_size、symbol_interior、transparency、colormap、fill_color、fill_area、bar_gap、data_labels、plot_index。"),
         ] = None,
         legend: Annotated[
             dict[str, Any] | None,
-            Field(description="图例样式字典：show(bool)、frame(bool)、font_size、color、font_family、position('top_right'/'top_left'/'bottom_right'/...)、xy=[x,y]。"),
+            Field(description="图例样式字典：show、frame、font_size、color、font_family、position（如 'top_right'）、xy=[x,y] 数据坐标。"),
         ] = None,
         x_title: Annotated[str | None, Field(description="X 轴标题快捷参数（支持 Origin 富文本转义 \\g(a)、\\+(2)）。")] = None,
         y_title: Annotated[str | None, Field(description="Y 轴标题快捷参数。")] = None,

@@ -159,7 +159,19 @@ def _get_fdf_catalog(session: OriginSession) -> dict[str, dict[str, Any]]:
     try:
         exe_dir = session._op().path("e")
     except Exception:
-        exe_dir = r"C:\Program Files\OriginLab\Origin2027"
+        exe_dir = None
+        try:
+            from pathlib import Path
+
+            from .templates import _discover_originlab_install_dirs
+
+            cands = _discover_originlab_install_dirs(Path(r"C:\Program Files\OriginLab"))
+            if cands:
+                exe_dir = str(cands[-1])
+        except Exception:
+            exe_dir = None
+        if not exe_dir:
+            exe_dir = r"C:\Program Files\OriginLab\Origin2027"
     catalog = _scan_fdf_catalog(exe_dir)
     try:
         session._fdf_catalog_cache = catalog
@@ -182,7 +194,7 @@ def resolve_fit_model_name(session: OriginSession, requested: str) -> str:
     return str(requested).strip()
 
 
-def list_fit_models(session: OriginSession, query: str = "") -> list[dict[str, Any]]:
+def list_fit_models(session: OriginSession, query: str = "", limit: int | None = 80) -> list[dict[str, Any]]:
     session.ensure_connected()
     cat = _get_fdf_catalog(session)
     q = (query or "").strip().casefold()
@@ -197,7 +209,7 @@ def list_fit_models(session: OriginSession, query: str = "") -> list[dict[str, A
         seen.add(k)
         out.append({"name": entry["name"], "params": entry["params"], "category": entry["category"]})
     out.sort(key=lambda d: d["name"].casefold())
-    return out[:80]
+    return out if limit is None else out[:limit]
 
 
 def _safe_destroy_sheet(op: Any, range_str: Any, keep_names: set[str]) -> str | None:
@@ -283,13 +295,18 @@ def _make_fit_graph(session: OriginSession, wks: Any, x_c0: int, y_c0: int, curv
 
 def run_fit(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]:
     session.ensure_connected()
-    op = session._op()
-    po = session._po()
-
     model_req = params.get("model") or params.get("function")
     if str(params.get("action") or "").casefold() in ("list_models", "models") or (isinstance(model_req, str) and model_req.casefold() in ("list", "models")):
-        models = list_fit_models(session, query=str(params.get("query") or ""))
-        return {"models": models, "count": len(models)}
+        all_models = list_fit_models(session, query=str(params.get("query") or ""), limit=None)
+        models = all_models[:80]
+        return {
+            "models": models,
+            "count": len(models),
+            "total_matched": len(all_models),
+            "has_more": len(all_models) > len(models),
+        }
+    op = session._op()
+    po = session._po()
 
     method_raw = str(params.get("method") or params.get("fit_type") or ("nonlinear" if model_req else "linear")).casefold()
     if method_raw in ("poly", "polynomial", "polyfit"):

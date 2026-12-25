@@ -8,24 +8,35 @@
     "thermo_default": "ThermoBook!1",
     "jan": "[ThermoBook]2",
     "feb": "[ThermoBook]3",
+    "mar": "[ThermoBook]4",
+    "apr": "[ThermoBook]5",
     "spec": "SpecBook!1"
   },
   "matrix_ref": "[EvalGrid]1",
   "matrix_book": "EvalGrid",
   "graphs": {
     "multi": "SpecMultiLayer",
-    "scatter": "SimpleScatter"
+    "scatter": "SimpleScatter",
+    "compare": "CompareLines"
   },
+  "template_query": "line",
+  "fit_query": "Lorentz",
+  "fit_params": [
+    "y0",
+    "xc",
+    "w",
+    "A"
+  ],
   "expected_answers": {
-    "1": "8",
-    "2": "2",
-    "3": "5",
-    "4": "color_mapped_scatter",
-    "5": "TERNARY",
-    "6": "2",
-    "7": "\\g(l)",
-    "8": "Jan_Data",
-    "9": "3",
-    "10": "7.75"
+    "1": "9",
+    "2": "1",
+    "3": "TERNARYLine",
+    "4": "Lorentz",
+    "5": "[SpecBook]1!(A,C)",
+    "6": "385",
+    "7": "15",
+    "8": "counts",
+    "9": "Apr_Data",
+    "10": "Intensity \\g(a)"
   }
 }

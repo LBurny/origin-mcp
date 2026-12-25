@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from typing import Any
 
 from . import __version__
 from .server import configure_logging, create_server
@@ -86,6 +87,50 @@ def resolve_connection_defaults(args: argparse.Namespace) -> tuple[str, bool]:
     return mode, True
 
 
+def build_http_run_kwargs(host: str, port: int, path: str, allow_remote: bool = False) -> dict[str, Any]:
+    """Build kwargs for ``MCPServer.run(transport='streamable-http', ...)``.
+
+    Explicitly passes TransportSecuritySettings so DNS rebinding protection stays enabled
+    for ALL loopback addresses (e.g. 127.0.0.2), not only exact 127.0.0.1/localhost/::1.
+    Raises max_request_body_size from SDK's 4 MiB default to 32 MiB (env configurable up to 128 MiB)
+    to match larger inline origin_write_data payloads and IPC limits better.
+    """
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    host_str = str(host).strip()
+    is_loopback = host_str in ("127.0.0.1", "localhost", "::1") or host_str.startswith("127.")
+    try:
+        mb = float(os.environ.get("ORIGIN_MCP_HTTP_MAX_BODY_MB", "32"))
+    except ValueError:
+        mb = 32.0
+    mb = max(4.0, min(mb, 128.0))
+    max_body = int(mb * 1024 * 1024)
+
+    if is_loopback:
+        h_fmt = f"[{host_str}]:*" if ":" in host_str else f"{host_str}:*"
+        allowed_hosts = list(dict.fromkeys([h_fmt, "127.0.0.1:*", "localhost:*", "[::1]:*"]))
+        origins: list[str] = []
+        for h in allowed_hosts:
+            origins.append(f"http://{h}")
+            origins.append(f"https://{h}")
+        ts = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts,
+            allowed_origins=origins,
+        )
+    else:
+        ts = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+
+    return {
+        "transport": "streamable-http",
+        "host": host_str,
+        "port": int(port),
+        "streamable_http_path": str(path),
+        "max_request_body_size": max_body,
+        "transport_security": ts,
+    }
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_arg_parser().parse_args(argv)
     configure_logging(args.log_level)
@@ -116,12 +161,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     else:
-        mcp.run(
-            transport="streamable-http",
-            host=args.host,
-            port=int(args.port),
-            streamable_http_path=str(args.path),
-        )
+        mcp.run(**build_http_run_kwargs(args.host, int(args.port), str(args.path), allow_remote=bool(args.allow_remote)))
 
 
 if __name__ == "__main__":

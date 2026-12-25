@@ -16,19 +16,17 @@ def register_io_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         name="origin_export",
         title="导出图为出版级文件（PNG/PDF/SVG/TIF 等）",
         description=(
-            "把一个或多个 Origin 图窗口导出为 PNG、JPG、TIF、BMP、GIF、PDF、EPS、SVG、EMF、PSD 文件。\n"
-            "- graph_name 传单个图名，或 graph_names 传图名列表 / 'all'（全部图窗口）；默认导出当前激活图（'active'）。\n"
-            "- 输出位置：file 指定精确文件路径（单图），或 output_dir / path 指定输出目录（多图批量按图名命名）。默认导出到工程目录下 origin_exports/。\n"
-            "- 光栅格式分辨率：传 width（像素宽度，如 2000）或 dpi（如 600，按图页宽度自动换算像素）。矢量格式 PDF/EPS/SVG/EMF 为矢量原生输出。\n"
-            "- overwrite：'replace'（覆盖，默认）、'rename'（自动加 _1 后缀保留旧文件）、'skip'（已存在则跳过）。\n"
-            "- PNG 格式导出成功后会直接把导出的 PNG 图片也附在结果中返回（最多 6 张），方便立即查看。"
+            "导出图窗口为 PNG/JPG/TIF/BMP/GIF/PDF/EPS/SVG/EMF/PSD。graph_name 传图名，graph_names 传列表或 'all'，默认当前激活图。\n"
+            "位置：file 指定单文件路径，output_dir/path 指定目录；都不传时按 ORIGIN_MCP_EXPORT_DIR → 工程目录/origin_exports → 未保存工程 ~/Documents/origin_exports 选择。\n"
+            "光栅尺寸用 width（像素）或 dpi（二选一，width 优先）；矢量格式原生输出。overwrite 默认 'replace' 会覆盖同名文件（可选 'rename'/'skip'）。\n"
+            "默认在 PNG 导出成功后附带预览图（超大图自动附缩略预览，非 PNG 格式不附图；批量导出传 preview=False 关闭）。"
         ),
-        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False),
+        annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False),
     )
     async def origin_export(
         format: Annotated[
             Literal["png", "jpg", "jpeg", "tif", "tiff", "bmp", "gif", "pdf", "eps", "svg", "emf", "psd"],
-            Field(description="导出格式（光栅：png/jpg/tif/bmp/gif；矢量：pdf/eps/svg/emf；psd）。"),
+            Field(description="导出格式（扩展名见 inputSchema；file 带扩展名时以扩展名为准）。"),
         ] = "png",
         graph_name: Annotated[str | None, Field(description="要导出的图窗口名（默认 'active' 当前激活图；'all' 表示全部图）。")] = None,
         graph_names: Annotated[list[str] | str | None, Field(description="批量导出的图名列表，或 'all'（全部图窗口）。")] = None,
@@ -36,11 +34,12 @@ def register_io_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         graphs: Annotated[list[str] | None, Field(description="graph_names 的别名（列表形式）。")] = None,
         file: Annotated[str | None, Field(description="单图精确输出文件路径（扩展名可指定格式，优先于 format）。")] = None,
         path: Annotated[str | None, Field(description="输出目录或带扩展名的单文件路径。")] = None,
-        output_dir: Annotated[str | None, Field(description="批量导出输出目录（默认工程目录下 origin_exports/）。")] = None,
+        output_dir: Annotated[str | None, Field(description="批量导出输出目录（默认规则见工具说明）。")] = None,
         width: Annotated[int | None, Field(description="光栅导出的像素宽度（如 2000；优先于 dpi）。", ge=16, le=20000)] = None,
         dpi: Annotated[float | None, Field(description="光栅导出 DPI（按图页宽度自动换算像素宽度，如 600）。", gt=0)] = None,
-        overwrite: Annotated[Literal["replace", "rename", "skip"], Field(description="目标文件已存在时：'replace' 覆盖（默认）、'rename' 自动加后缀、'skip' 跳过。")] = "replace",
+        overwrite: Annotated[Literal["replace", "rename", "skip"], Field(description="目标已存在时：'replace' 覆盖（默认）/'rename' 加后缀/'skip' 跳过。")] = "replace",
         ratio: Annotated[float | None, Field(description="矢量格式（EMF/SVG）输出缩放比例（%）。")] = None,
+        preview: Annotated[bool, Field(description="PNG 导出后是否附带预览图（默认 True；纯批量导出可传 False）。")] = True,
     ):
         try:
             names = graph_names if graph_names is not None else (graphs if graphs is not None else (graph_name or graph))
@@ -56,13 +55,21 @@ def register_io_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
                 "dpi": dpi,
                 "overwrite": overwrite,
                 "ratio": ratio,
+                "preview": preview,
             })
             data = await get_bridge().call("io.export", params, timeout=180.0)
             imgs: list[str] = []
-            if fmt_norm == "png" and isinstance(data, dict):
+            resolved_fmt = str(data.get("format") if isinstance(data, dict) else "") or fmt_norm
+            if preview and resolved_fmt == "png" and isinstance(data, dict):
                 for e in data.get("exported") or []:
-                    p = e.get("path")
-                    if e.get("ok") and p and str(p).lower().endswith(".png"):
+                    if not isinstance(e, dict) or not e.get("ok") or e.get("skipped"):
+                        continue
+                    p = e.get("preview_png")
+                    if not p:
+                        cand = e.get("path")
+                        if cand and str(cand).lower().endswith(".png"):
+                            p = cand
+                    if p and p not in imgs:
                         imgs.append(str(p))
             return ok_result(data if isinstance(data, dict) else {"result": data}, image_path=imgs[:6] or None)
         except Exception as exc:  # noqa: BLE001
@@ -73,20 +80,19 @@ def register_io_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         name="origin_labtalk",
         title="执行 LabTalk 脚本（万能兜底接口）",
         description=(
-            "在已连接的 Origin 中执行原生 LabTalk 脚本或 X-Function 命令（多行用换行或分号分隔）。\n"
-            "当内置工具尚未覆盖某个 Origin 专属功能（如特殊坐标变换、特殊对象属性、批处理等）时使用此兜底接口。\n"
-            "return_vars 可传要取回的变量名列表：数值变量或表达式（如 'layer.x.from'）和字符串变量（带 $ 如 'page.name$' 或字符串寄存器 '%Z'），结果放在 return_vars 字段返回。\n"
-            "安全说明：该操作会直接改动 Origin 当前工程状态；若弹出模态对话框，服务的看门狗会自动确认/关闭以解除阻塞，并在 origin_dialogs 字段告知。脚本最长 50000 字符。"
+            "在已连接的 Origin 中执行原生 LabTalk 脚本或 X-Function 命令（内置工具未覆盖的专属功能兜底；多行用换行或分号分隔，最长 50000 字符）。\n"
+            "return_vars 传要取回的变量名：数值变量/表达式（如 'layer.x.from'）或字符串变量（'page.name$'、'%Z'），结果在 return_vars 返回。\n"
+            "安全说明：直接改动当前工程；LabTalk 返回失败时本工具以 isError=True 报错。弹窗看门狗只安全取消纯提示框、把观察到的弹窗记入 origin_dialogs，绝不代替用户点击保存/是/否。"
         ),
         annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True),
     )
     async def origin_labtalk(
-        script: Annotated[str, Field(description="要执行的 LabTalk 脚本或 X-Function 命令（多行用换行或分号分隔，最长 50000 字符）。")],
+        script: Annotated[str, Field(description="LabTalk 脚本或 X-Function 命令（多行用换行或分号分隔）。")],
         return_vars: Annotated[
             list[str] | None,
-            Field(description="要取回的变量名列表：数值变量/表达式（如 'layer.x.from'）或字符串变量（如 'page.name$'、'%Z'）。"),
+            Field(description="要取回的变量名列表：数值变量/表达式或字符串变量（带 $ 或 % 开头）。"),
         ] = None,
-        timeout: Annotated[float, Field(description="执行超时秒数（5-600，默认 60）。")] = 60.0,
+        timeout: Annotated[float, Field(description="执行超时秒数（默认 60）。", ge=5, le=600)] = 60.0,
     ):
         try:
             if not script or not str(script).strip():

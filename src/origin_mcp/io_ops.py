@@ -1,6 +1,8 @@
 """Graph export and image/project output operations (runs in Origin host child process)."""
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,35 @@ def _unique_path(p: Path) -> Path:
         if not cand.exists():
             return cand
         k += 1
+
+
+def default_export_dir(session: OriginSession) -> Path:
+    """Default export directory when no file/path/output_dir argument is given.
+
+    Precedence (explicit tool arguments handled by caller above this):
+      1. ORIGIN_MCP_EXPORT_DIR environment variable (if non-empty)
+      2. <project_dir>/origin_exports for a saved project
+      3. ~/Documents/origin_exports (fallback: temp dir) for an unsaved project
+    Never defaults to Path.cwd(), which is often an unwritable system folder under desktop clients.
+    """
+    custom = (os.environ.get("ORIGIN_MCP_EXPORT_DIR") or "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    proj_dir = ""
+    try:
+        proj_dir = str(session.status().get("project_dir") or "").strip()
+    except Exception:
+        proj_dir = ""
+    if proj_dir:
+        return Path(proj_dir) / "origin_exports"
+    docs = Path.home() / "Documents" / "origin_exports"
+    try:
+        docs.mkdir(parents=True, exist_ok=True)
+        return docs
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / "origin_exports"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
 
 def export_graphs(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]:
@@ -86,13 +117,7 @@ def export_graphs(session: OriginSession, params: dict[str, Any]) -> dict[str, A
     elif out_dir_arg or path_arg:
         base_dir = Path(str(out_dir_arg or path_arg)).expanduser().resolve()
     else:
-        proj_dir = ""
-        try:
-            proj_dir = session.status().get("project_dir") or ""
-        except Exception:
-            proj_dir = ""
-        root = Path(proj_dir) if proj_dir else Path.cwd()
-        base_dir = root / "origin_exports"
+        base_dir = default_export_dir(session)
 
     base_dir.mkdir(parents=True, exist_ok=True)
     if explicit_single_file is not None:
@@ -105,7 +130,7 @@ def export_graphs(session: OriginSession, params: dict[str, Any]) -> dict[str, A
 
     width_px = params.get("width")
     dpi = params.get("dpi")
-    preview_flag = bool(params.get("return_previews", params.get("preview", False)))
+    preview_flag = bool(params.get("preview", True))
 
     exported: list[dict[str, Any]] = []
     for name in names:
@@ -161,13 +186,34 @@ def export_graphs(session: OriginSession, params: dict[str, Any]) -> dict[str, A
             entry["width_px"] = calc_width
         if err and not entry["ok"]:
             entry["error"] = err
+        if entry["ok"] and ext == "png" and preview_flag and nbytes > 1_500_000:
+            # Never inline multi-megabyte publication PNGs into model context; render an 800px thumbnail.
+            try:
+                from .session_ops import render_graph_preview
+
+                tp = render_graph_preview(gp, width=800)
+                if tp:
+                    entry["preview_png"] = str(tp)
+            except Exception:
+                pass
         exported.append(entry)
 
     ok_count = sum(1 for e in exported if e.get("ok"))
+    skipped_count = sum(1 for e in exported if e.get("skipped"))
+    failed_items = [e for e in exported if not e.get("ok") and not e.get("skipped")]
+    if failed_items and ok_count == 0:
+        first_err = str(failed_items[0].get("error") or "expGraph 未生成文件")[:200]
+        raise OriginMcpError(
+            f"导出失败：{len(failed_items)} 个图均未生成有效文件（目标目录: {base_dir}）",
+            hint=f"确认图窗口存在、格式受支持且输出目录可写。首个错误: {first_err}",
+        )
     return {
         "format": fmt,
         "output_dir": str(base_dir),
         "requested_count": len(names),
         "exported_count": ok_count,
+        "skipped_count": skipped_count,
+        "failed_count": len(failed_items),
+        "partial": bool(ok_count > 0 and failed_items),
         "exported": exported,
     }

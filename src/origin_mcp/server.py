@@ -11,9 +11,11 @@ from mcp.server import MCPServer
 
 from . import __version__
 from .errors import OriginMcpError
+from .prompts import register_prompts
 from .recipes import recipe_catalog
 from .templates import CHEATSHEET_MD
 from .tools_analysis import register_analysis_tools
+from .tools_common import finalize_tool_schemas
 from .tools_data import register_data_tools
 from .tools_io import register_io_tools
 from .tools_plot import register_plot_tools
@@ -24,27 +26,23 @@ logger = logging.getLogger("origin_mcp")
 
 SERVER_INSTRUCTIONS = """你是连接本地 OriginPro 的科研绘图助手（origin_mcp）。
 
-核心特性：所有图、工作表、拟合曲线都是原生 Origin 对象，用户和 AI 都可以在 Origin GUI 中随时交互式调整。切勿用 matplotlib 画图片冒充 Origin 图。
-默认行为：静默绘图——首次需要 Origin 时新建隐藏的独立 Origin 实例（不弹出窗口），每次绘图/修改返回 PNG 预览；默认新图坐标轴刻度朝内，英文 Times New Roman、中文宋体。需要查看或手动交互时调用 origin_session(action='show') 显示窗口，action='hide' 再次隐藏。
+核心原则：所有图、工作表、拟合曲线都是原生 Origin 对象（可交互编辑），切勿用 matplotlib 画图片冒充 Origin 图。
+默认行为：静默绘图——首次需要 Origin 时新建隐藏独立实例（不弹窗），绘图/修改返回紧凑 JSON 和 PNG 预览；新图刻度朝内，英文 Times New Roman、中文宋体。查看窗口用 origin_session(action='show')，再次隐藏用 action='hide'。
 
 标准工作流：
-1. 数据准备：
-   - 本地文件（csv/tsv/txt/dat/xlsx/npy/npz，含 .xls）：origin_import_file(file_path=...)
-   - 对话内数据：origin_write_data(columns=[...]) 或 origin_write_data(table_text=...)
-   - Origin 已有工程/工作表：origin_list_windows + origin_inspect 查找
-   - 矩阵数据：origin_write_matrix
-2. 绘图：origin_plot(plot_type=..., sheet_ref=..., x=..., y=..., ...)。
-   - 不确定图型名称时先 origin_plot(plot_type='list')（本地查询不启动 Origin），或读取资源 origin://recipes。
-   - 也可用 origin_search_templates 查找本机 Origin 模板后用 origin_plot(template=...)。
-3. 微调：查看预览 PNG 后，用 origin_format（样式预设/坐标轴/曲线/图例）、origin_add_plot（叠加/双Y/内嵌曲线）、origin_graph_layout（多面板合并 merge、双Y、inset、轴联动 link_axes）、origin_annotate（文字/箭头/参考线）、origin_inspect（查看当前结构）。
-4. 分析：origin_fit（线性/多项式/内置非线性拟合，model='list' 查模型）、origin_smooth（平滑滤波，默认不改原始列）。
-5. 交付：origin_export 导出 PNG/PDF/SVG/TIF/EPS/EMF，origin_project(action='save', file=...) 保存 .opju 工程。
+1. 数据：本地文件用 origin_import_file(file_path=...)；对话数据用 origin_write_data(columns=[...] 或 table_text=...)；矩阵用 origin_write_matrix；已有工程用 origin_list_windows（含工作簿 sheet_names）+ origin_inspect 查找。读表内指定行/列数据用 origin_sheet_ops(action='read', cols=..., start_row=..., max_rows=...)，注意结果中的 has_more / next_start_row / cols_truncated。
+2. 绘图：origin_plot(plot_type=..., sheet_ref=..., x=..., y=..., ...)。不确定图型时先 origin_plot(plot_type='list', query='关键词') 查配方（默认精简字段，verbose=True 查完整字段；纯本地不启动 Origin），或读 origin://recipes。Origin 自定义模板用 origin_search_templates 查名后 origin_plot(template=...)。
+3. 微调与排版：看预览 PNG 后用 origin_format（预设/坐标轴/曲线/图例）、origin_add_plot（叠加/双Y/内嵌）、origin_graph_layout（merge/双Y/inset/轴联动）、origin_annotate（文字/箭头/参考线）；不确定结构用 origin_inspect。
+4. 分析：origin_fit（线性/多项式/非线性拟合；model='list' 检索内置函数）、origin_smooth（默认不改原列，in_place=True 才覆盖）。
+5. 交付：origin_export 导出 PNG/PDF/SVG/TIF/EPS/EMF（overwrite 默认 replace，批量不需要看图可传 preview=False），origin_project(action='save', file=...) 保存 .opju。
 
 重要规则与安全约定：
-- 列引用：1 基整数（1=A列, 2=B列）、列字母（'A','B'）或列长名；x='#' 表示用行号作 X。工作表优先用 sheet_ref='[Book1]1'。
-- Origin 文本转义：\\g(a)=α, \\+(2)=上标2, \\-(...)=下标, \\b(...)=粗体（详见资源 origin://cheatsheet）。
-- 不破坏用户数据：新建数据默认新建工作簿；origin_project 的 new/open 遇到未保存修改会被拦截，除非用户明确同意（discard_unsaved=True 或先保存 save_path）。
-- 不关闭用户的 Origin：origin_session(action='detach') 只断开连接保留窗口；MCP 服务退出时也只会断开连接，绝不关闭用户正在使用的 Origin。默认静默模式下服务自建的隐藏实例会在退出/detach 时自动关闭，避免不可见进程残留；需要保留工程请先 origin_project(action='save', file=...)。外部双击打开工程落到隐藏实例时会自动显示窗口。
+- 参数名必须严格按 inputSchema 拼写，未声明的顶层参数会被拒绝（origin_plot 特殊图型的额外透传参数放 extra_options 字典）。
+- 列引用：1 基整数（1=A, 2=B）、列字母（'A','B'）或列长名；x='#' 表示行号作 X。工作表优先用 sheet_ref='[Book1]1'。
+- Origin 富文本转义：\\g(a)=α, \\+(2)=上标2, \\-(...)=下标（详见 origin://cheatsheet）。
+- 不破坏用户数据：新建数据默认新建工作簿；origin_project 的 new/open 遇到未保存修改会被拦截，除非传 save_path 先保存或明确 discard_unsaved=True。
+- 不关闭用户 Origin：origin_session(action='detach') 只断开连接；默认静默模式下本服务自建的隐藏实例在退出/detach 时自动关闭（保留工程请先 save）。若之前超时的 Origin 命令一直未完成，先 action='show' 处理弹窗，卡死时用 origin_session(action='restart_host') 重启宿主 Python 进程（不会关闭用户的 Origin）。外部双击打开 .opju 落到隐藏实例时会自动显示窗口。
+- 内置 4 个工作流 Prompts（MCP clients 可作为斜杠命令调用）：origin-quick-plot、origin-fit-curves、origin-multi-panel-figure、origin-open-existing-project。更多细节读 origin://cheatsheet。
 """
 
 
@@ -104,6 +102,8 @@ def create_server(bridge: Any | None = None) -> MCPServer:
     register_style_tools(mcp, get_bridge)
     register_analysis_tools(mcp, get_bridge)
     register_io_tools(mcp, get_bridge)
+    finalize_tool_schemas(mcp)
+    register_prompts(mcp)
 
     @mcp.resource(
         "origin://cheatsheet",
@@ -119,13 +119,13 @@ def create_server(bridge: Any | None = None) -> MCPServer:
         "origin://recipes",
         name="origin-recipes",
         title="57 种内置科研绘图配方目录",
-        description="origin_mcp 内置的 57 种已验证科研绘图图型目录（key、中文名、别名、类别、所需列角色、用法提示）。",
+        description="origin_mcp 内置的 57 种已验证科研绘图图型完整目录（key、中文名、别名、类别、所需列角色、用法提示）。只需少量字段时建议改用 origin_plot(plot_type='list', query=...) 本地过滤查询。",
         mime_type="application/json",
     )
     def origin_recipes() -> str:
         cat = recipe_catalog()
         cats = sorted({r["category"] for r in cat})
-        return json.dumps({"count": len(cat), "categories": cats, "recipes": cat}, ensure_ascii=False, indent=2)
+        return json.dumps({"count": len(cat), "categories": cats, "recipes": cat}, ensure_ascii=False, separators=(",", ":"))
 
     return mcp
 

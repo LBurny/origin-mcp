@@ -1072,10 +1072,14 @@ class OriginSession:
             return [self.resolve_col(wks, v) for v in y_spec]
         return [self.resolve_col(wks, y_spec)]
 
-    def col_summary(self, wks: Any, max_cols: int = 60) -> list[dict[str, Any]]:
-        n = min(int(wks.cols), max(1, max_cols))
+    def col_summary(self, wks: Any, max_cols: int = 60, cols0: list[int] | None = None) -> list[dict[str, Any]]:
+        ncols_total = int(wks.cols)
+        if cols0 is not None:
+            indices = [int(i) for i in cols0 if 0 <= int(i) < ncols_total][: max(1, max_cols)]
+        else:
+            indices = list(range(min(ncols_total, max(1, max_cols))))
         items: list[dict[str, Any]] = []
-        for i in range(n):
+        for i in indices:
             try:
                 lname = wks.get_label(i, "L") or ""
             except Exception:
@@ -1106,6 +1110,35 @@ class OriginSession:
             )
         return items
 
+    def _sheet_names_for_book_obj(self, wb: Any) -> list[str]:
+        """Return short names of all worksheets in a WBook via indexed Layers (never IEnumVARIANT)."""
+        try:
+            layers = wb.obj.Layers
+            n = OriginSession.collection_count(layers)
+            names: list[str] = []
+            for i in range(n):
+                item = layers[i]
+                if item is None:
+                    continue
+                nm = item.GetName() if hasattr(item, "GetName") else getattr(item, "Name", None)
+                if nm:
+                    names.append(str(nm))
+            if names:
+                return names
+        except Exception:
+            pass
+        out: list[str] = []
+        try:
+            cnt = self._page_layers_len(wb.obj)
+            for i in range(cnt):
+                try:
+                    out.append(str(wb[i].name))
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return out
+
     def list_windows(self, kind: str = "all", limit: int = 50, offset: int = 0) -> dict[str, Any]:
         self.ensure_connected()
         from originpro.graph import GPage  # noqa: PLC0415
@@ -1121,7 +1154,17 @@ class OriginSession:
         if k in ("all", "workbook", "w"):
             for p in self.collection_items(po.GetWorksheetPages()):
                 wb = WBook(p)
-                items.append({"type": "workbook", "name": p.GetName(), "long_name": wb.lname or "", "sheets": self._page_layers_len(p)})
+                try:
+                    snames = self._sheet_names_for_book_obj(wb)
+                except Exception:
+                    snames = []
+                items.append({
+                    "type": "workbook",
+                    "name": p.GetName(),
+                    "long_name": wb.lname or "",
+                    "sheets": self._page_layers_len(p),
+                    "sheet_names": snames,
+                })
         if k in ("all", "matrix", "m"):
             for p in self.collection_items(po.GetMatrixPages()):
                 mb = MBook(p)
@@ -1185,15 +1228,36 @@ class OriginSession:
                 vals = col_lists.get(i, [])
                 row_d[column_letter(i)] = clean_value(vals[r]) if r < len(vals) else None
             preview.append(row_d)
-        return {
-            "sheet_ref": self._safe_sheet_ref(wks),
+        col_lists.clear()
+        try:
+            sheet_names = self._sheet_names_for_book_obj(wks.get_book())
+        except Exception:
+            sheet_names = []
+        ref = self._safe_sheet_ref(wks)
+        notes: list[str] = []
+        if ncols > len(cols):
+            notes.append(f"columns 仅列出前 {len(cols)}/{ncols} 列（调大 max_items 或分批查看）")
+        if ncols > shown_cols:
+            notes.append(f"preview 每行仅含前 {shown_cols}/{ncols} 列")
+        if nrows > k:
+            notes.append(f"preview 仅显示前 {k}/{nrows} 行")
+        out: dict[str, Any] = {
+            "sheet_ref": ref,
             "book_name": wks.get_book().name,
             "sheet_name": wks.name,
             "n_cols": ncols,
             "n_rows": nrows,
             "columns": cols,
+            "columns_shown": len(cols),
+            "has_more_columns": ncols > len(cols),
+            "preview_cols_shown": shown_cols,
+            "has_more_cols": ncols > shown_cols,
+            "sheet_names": sheet_names,
             "preview": preview,
         }
+        if notes:
+            out["note"] = "；".join(notes) + "。读取指定列/后续行请用 origin_sheet_ops(action='read', sheet_ref=..., cols=[列字母...], start_row=..., max_rows=...)"
+        return out
 
     def _inspect_matrix(self, ms: Any) -> dict[str, Any]:
         import numpy as np  # noqa: PLC0415
@@ -1221,10 +1285,104 @@ class OriginSession:
             "z_max": zmax,
         }
 
+    def _resolve_source_range_from_dataset(self, dsname: str) -> str | None:
+        """Resolve a DataPlot dataset name (e.g. 'SpecBook_B') to a worksheet source range.
+
+        Uses indexed COM collection access only (never IEnumVARIANT) and returns a
+        canonical worksheet column range string like '[SpecBook]1!(A,B)' or
+        '[SpecBook]1!B' so callers can trace curve -> source worksheet column.
+        Returns None when the dataset does not map to a worksheet column.
+        """
+        if not dsname or "_" not in dsname:
+            return None
+        op = self._op()
+        po = self._po()
+        try:
+            pages = po.GetWorksheetPages()
+            n_pages = OriginSession.collection_count(pages)
+        except Exception:
+            return None
+        for pi in range(n_pages):
+            try:
+                page = pages[pi]
+                bname = str(page.GetName() if hasattr(page, "GetName") else page.Name)
+            except Exception:
+                continue
+            if not bname or not dsname.startswith(bname + "_"):
+                continue
+            try:
+                wb = op.find_book("w", bname)
+            except Exception:
+                wb = None
+            if wb is None:
+                continue
+            try:
+                n_sheets = OriginSession.collection_count(wb.obj.Layers)
+            except Exception:
+                try:
+                    n_sheets = int(wb.obj.Layers.GetCount())
+                except Exception:
+                    n_sheets = 0
+            for si in range(n_sheets):
+                try:
+                    wks = wb[si]
+                    ncols = int(wks.cols)
+                except Exception:
+                    continue
+                for ci in range(ncols):
+                    try:
+                        if str(wks.obj[ci].GetDatasetName() or "") != dsname:
+                            continue
+                    except Exception:
+                        continue
+                    yletter = column_letter(ci)
+                    sref = OriginSession._safe_sheet_ref(wks)
+                    xletter = None
+                    for xi in range(ci - 1, -1, -1):
+                        if OriginSession.designation_of(self, wks, xi) == "X":
+                            xletter = column_letter(xi)
+                            break
+                    if xletter is None:
+                        for xi in range(ncols):
+                            if xi != ci and OriginSession.designation_of(self, wks, xi) == "X":
+                                xletter = column_letter(xi)
+                                break
+                    if xletter and xletter != yletter:
+                        return f"{sref}!({xletter},{yletter})"
+                    return f"{sref}!{yletter}"
+        return None
+
+    def _plot_source_data_range(self, p: Any, cache: dict[str, str | None] | None = None) -> str:
+        """Return a curve's source worksheet range (data_range), falling back to GetRange()."""
+        dsname = ""
+        try:
+            dsname = str(p.obj.GetDatasetName() or "")
+        except Exception:
+            dsname = ""
+        if dsname:
+            if cache is not None and dsname in cache:
+                cached = cache[dsname]
+                if cached is not None:
+                    return cached
+            else:
+                try:
+                    resolved = OriginSession._resolve_source_range_from_dataset(self, dsname)
+                except Exception:
+                    resolved = None
+                if cache is not None:
+                    cache[dsname] = resolved
+                if resolved:
+                    return resolved
+        try:
+            return str(p.obj.GetRange() or "")
+        except Exception:
+            return ""
+
     def _inspect_graph(self, gp: Any, layer_filter: int | None, max_items: int) -> dict[str, Any]:
         nl = self.layer_count(gp)
         indices = [layer_filter] if layer_filter is not None else list(range(1, nl + 1))
         layers_out: list[dict[str, Any]] = []
+        ds_range_cache: dict[str, str | None] = {}
         for li in indices:
             if li < 1 or li > nl:
                 continue
@@ -1247,14 +1405,29 @@ class OriginSession:
             try:
                 pls = self.indexed_plots(gl)
                 linfo["n_plots"] = len(pls)
-                linfo["plots"] = [
-                    {
+                plot_items: list[dict[str, Any]] = []
+                for idx, p in enumerate(pls[:max_items]):
+                    data_range = OriginSession._plot_source_data_range(self, p, ds_range_cache)
+                    try:
+                        rgb_raw = p.color
+                        color_val: Any = (
+                            [int(v) for v in rgb_raw[:3]]
+                            if isinstance(rgb_raw, (tuple, list)) and len(rgb_raw) >= 3
+                            else clean_value(rgb_raw)
+                        )
+                    except Exception:
+                        color_val = None
+                    plot_items.append({
                         "plot_index": idx,
                         "range": p.lt_range(),
-                        "color_rgb": clean_value(p.color),
-                    }
-                    for idx, p in enumerate(pls[:max_items])
-                ]
+                        "data_range": data_range,
+                        "color_rgb": color_val,
+                    })
+                pls = None  # drop Plot/DataPlot wrappers promptly before any preview export
+                ds_range_cache.clear()
+                linfo["plots"] = plot_items
+                linfo["plots_shown"] = len(plot_items)
+                linfo["has_more_plots"] = linfo["n_plots"] > len(plot_items)
             except Exception as exc:
                 linfo["n_plots"] = 0
                 linfo["plots_error"] = str(exc)[:120]

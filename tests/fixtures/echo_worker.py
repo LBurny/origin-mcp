@@ -20,8 +20,8 @@ def main() -> None:
         msg = read_frame(stdin)
         if msg is None:
             break
-        if msg.get("type") == "shutdown":
-            write_frame(fd_out, {"type": "resp", "id": msg["id"], "ok": True, "result": {"bye": True}})
+        if msg.get("type") == "shutdown" or msg.get("cmd") == "__shutdown__":
+            write_frame(fd_out, {"type": "resp", "id": msg.get("id"), "ok": True, "result": {"bye": True}})
             break
         mid = msg["id"]
         cmd = msg["cmd"]
@@ -30,6 +30,14 @@ def main() -> None:
             if cmd == "pid":
                 write_frame(fd_out, {"type": "event", "name": "origin_pid", "pid": params.get("pid", 4321)})
                 res = {"pid_reported": True}
+            elif cmd == "report_state":
+                ev = {"type": "event", "name": "origin_state"}
+                ev.update(params)
+                write_frame(fd_out, ev)
+                res = {"reported": True}
+            elif cmd == "hang":
+                time.sleep(float(params.get("sec", 30.0)))
+                res = {"hung": True, "worker_pid": os.getpid()}
             elif cmd == "slow":
                 counter += 1
                 my_order = counter

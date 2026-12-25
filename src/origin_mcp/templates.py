@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import winreg
 from pathlib import Path
 from typing import Any
@@ -146,6 +147,22 @@ def categorize_template(name: str) -> str:
     return "other"
 
 
+def _discover_originlab_install_dirs(root: Path) -> list[Path]:
+    """Return existing Origin* directories under root sorted ascending by version year."""
+    out: list[Path] = []
+    try:
+        for p in root.iterdir():
+            if p.is_dir() and p.name.lower().startswith("origin"):
+                out.append(p)
+    except OSError:
+        return []
+    def _ver_key(d: Path) -> tuple[int, str]:
+        m = re.search(r"(20\d{2})", d.name)
+        return (int(m.group(1)) if m else 0, d.name.casefold())
+    out.sort(key=_ver_key)
+    return out
+
+
 def default_template_dirs(
     exe_dir: str | Path | None = None, user_files_dir: str | Path | None = None
 ) -> list[Path]:
@@ -154,41 +171,44 @@ def default_template_dirs(
         dirs.append(Path(exe_dir))
     if user_files_dir:
         dirs.append(Path(user_files_dir))
-    # Registry lookup for installed Origin paths (no Origin launch needed)
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\OriginLab") as root:
-            i = 0
-            while True:
-                try:
-                    sub = winreg.EnumKey(root, i)
-                except OSError:
-                    break
-                i += 1
-                if sub.lower().startswith("origin "):
-                    for hive_sub in (f"{sub}\\International", sub):
-                        try:
-                            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"SOFTWARE\OriginLab\{hive_sub}") as k:
-                                try:
-                                    val, _ = winreg.QueryValueEx(k, "Executable Path")
-                                    if val:
-                                        dirs.append(Path(val))
-                                except OSError:
-                                    pass
-                                try:
-                                    val, _ = winreg.QueryValueEx(k, "Path")
-                                    if val:
-                                        dirs.append(Path(val))
-                                except OSError:
-                                    pass
-                        except OSError:
-                            pass
-    except OSError:
-        pass
+    # Registry lookup for installed Origin paths (HKCU + HKLM, no Origin launch needed)
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"SOFTWARE\OriginLab") as root:
+                i = 0
+                while True:
+                    try:
+                        sub = winreg.EnumKey(root, i)
+                    except OSError:
+                        break
+                    i += 1
+                    if sub.lower().startswith("origin "):
+                        for hive_sub in (f"{sub}\\International", sub):
+                            try:
+                                with winreg.OpenKey(hive, rf"SOFTWARE\OriginLab\{hive_sub}") as k:
+                                    try:
+                                        val, _ = winreg.QueryValueEx(k, "Executable Path")
+                                        if val:
+                                            dirs.append(Path(val))
+                                    except OSError:
+                                        pass
+                                    try:
+                                        val, _ = winreg.QueryValueEx(k, "Path")
+                                        if val:
+                                            dirs.append(Path(val))
+                                    except OSError:
+                                        pass
+                            except OSError:
+                                pass
+        except OSError:
+            pass
     local_app = os.environ.get("LOCALAPPDATA")
     if local_app:
         dirs.append(Path(local_app) / "OriginLab" / "Templates")
     dirs.append(Path.home() / "Documents" / "OriginLab" / "User Files")
-    dirs.append(Path(r"C:\Program Files\OriginLab\Origin2027"))
+    originlab_root = Path(r"C:\Program Files\OriginLab")
+    dirs.append(originlab_root / "Origin2027")
+    dirs.extend(_discover_originlab_install_dirs(originlab_root))
 
     out: list[Path] = []
     seen: set[str] = set()
@@ -288,27 +308,27 @@ CHEATSHEET_MD = r"""# Origin 绘图速查（origin_mcp）
 
 ## 1. 标准工作流（生成原生 Origin 对象，用户可在 Origin GUI 中交互微调）
 1. 数据准备（四选一）：
-   - 本地文件 -> `origin_import_file(file_path="D:/data/exp.csv")`，返回 `sheet_ref`（如 `"[Book1]1"`）和列信息。支持 csv/tsv/txt/dat/xlsx/npy/npz，`.xls` 自动走原生连接器。
-   - 对话直接给数据 -> `origin_write_data(columns=[...])` 或 `origin_write_data(table_text="x,y\n1,2\n3,4")`。
-   - Origin 已打开的工程/工作表 -> `origin_list_windows()` + `origin_inspect(target="worksheet", name="Book1")` 查找。
-   - 二维矩阵数据 -> `origin_write_matrix(data=[[...],[...]], x_range=[0,10], y_range=[0,5])`，返回 `matrix_ref`。
+   - 本地文件 -> `origin_import_file(file_path="D:/data/exp.csv")`，返回 `sheet_ref`（如 `"[Book1]1"`）和列信息。支持 csv/tsv/txt/dat/xlsx/npy/npz，`.xls` 自动走原生连接器。原生导入可传 `sheet`（工作表名或 1 基序号）导入到指定工作表。
+   - 对话直接给数据 -> `origin_write_data(columns=[...])`（列 dict 键为 `name`、`values`、`designation`、可选 `units`）或 `origin_write_data(table_text="x,y\n1,2\n3,4")`；`mode="new_sheet"` 可向已有工作簿追加新工作表。
+   - Origin 已打开的工程/工作表 -> `origin_list_windows(kind="workbook")`（工作簿条目含 `sheet_names` 列出所有工作表）+ `origin_inspect(target="worksheet", name="[Book]Sheet")` 查找。
+   - 二维矩阵数据 -> `origin_write_matrix(data=[[...],[...]], x_range=[0,10], y_range=[0,5])`，返回 `matrix_ref`（矩阵 `shape` 为 `[行数, 列数]`，`xymap` 为 `[x1, x2, y1, y2]`）。
 2. 画初始图 -> `origin_plot(plot_type="scatter", sheet_ref=..., x="A", y="B", ...)`：
-   - 传 `plot_type="list"` 查看全部 57 种内置图型及各自 `requires` 角色（纯本地查询，不启动 Origin）。
-   - 默认返回 Origin 图短名 `graph_name` 和 PNG 预览图片（AI 可直接看图检查效果）。
+   - `origin_plot(plot_type="list", query="关键词")` 查看全部 57 种内置图型（纯本地查询，不启动 Origin）。默认返回精简字段 `key, label_zh, category, requires, supports_multi_y`；需要别名、备注等完整信息时传 `verbose=True`。
+   - 默认返回 Origin 图短名 `graph_name` 和 PNG 预览图片（AI 可直接看图检查效果）；批量步骤可传 `preview=False` 省流量，用 `preview_width`（200-4000，默认 1000）调预览宽度。
    - 默认静默绘图：首次绘图会新建隐藏的独立 Origin 实例，不弹出窗口，只返回 PNG 预览；需要查看/交互时调用 `origin_session(action="show")` 显示窗口，`action="hide"` 再次隐藏。
    - 默认图样式：坐标轴刻度朝内，英文 Times New Roman、中文宋体（中英混排自动处理）；可用 `origin_format` 覆盖。
 3. 迭代微调（用户在 Origin 里也能同步手动改）：
-   - `origin_inspect(target="graph", name="Graph1", preview=True)` 查看图层、曲线数量、坐标轴范围。
-   - `origin_format(graph_name=..., preset="nature", axes={...}, plots={...}, legend={...})` 改样式/预设。
+   - `origin_inspect(target="graph", name="Graph1", preview=True)` 查看图层、曲线、坐标轴范围与刻度。曲线 `data_range` 是源数据范围字符串（如 `[Book1]Sheet1!(A,B)`，用于追溯数据列），`range` 是图内曲线索引范围；颜色为 `color_rgb` `[r,g,b]`。图层曲线数受 `max_items` 限制（看 `has_more_plots`）。
+   - 读表内数据用 `origin_sheet_ops(action="read", sheet_ref=..., cols=["A","B"], start_row=0, max_rows=100)`：`start_row` 为 0 基行号。列数超限时看 `cols_truncated` 与 `next_cols`（下一批列字母），行未完时 `has_more=True` 且 `next_start_row` 给出下一页起点（读完为 `None`）。`origin_inspect` 的工作表预览最多前 20 列（`preview_cols_shown`/`has_more_cols`）和前 `max_items` 列信息（`has_more_columns`）。
+   - `origin_format(graph_name=..., preset="nature", axes={...}, plots={...}, legend={...})` 改样式/预设。多图层图页慎传 `axes.margins`（会把各图层位置重置成同一个页边距框）。
    - `origin_add_plot(graph_name=..., sheet_ref=..., y="D")` 叠加曲线；传 `new_layer_type="right_y"` 或 `"inset"` 加双 Y 或内嵌图层。
-   - `origin_graph_layout`：action 可选 `merge`（多图合并多面板，默认 keep_source=True）、`arrange`（图层网格重排）、`double_y`（加右 Y 图层）、`inset`（内嵌插图）、`add_layer`（加普通/右Y/顶X图层）、`link_axes`（图层间坐标轴联动）。
+   - `origin_graph_layout`：action 可选 `merge`（多图合并多面板，`rows`/`cols` 指定网格、`panel_labels='a'` 加子图标签、默认 keep_source=True）、`arrange`（图层网格重排）、`double_y`（加右 Y 图层）、`inset`（内嵌插图）、`add_layer`（配 `layer_type='normal'|'righty'|'topx'|'lefty'|'inset'` 加图层）、`link_axes`（图层间坐标轴联动，配 `source_layer`、`target_layers='2:3'`、`x_axis=True`、`y_axis=False`）。
    - `origin_annotate` 加文字（支持希腊字母/上下标）、箭头、水平/垂直参考线。
-   - `origin_fit` / `origin_smooth` 做曲线拟合（线性/多项式/内置非线性）与平滑（结果作为新曲线工作表列保存，图里引用的是活数据）。
-   - `origin_sheet_ops` 做列公式、designation 设置、列标签修改、删列、读数（action="read"）、排序等。
+   - `origin_fit` / `origin_smooth` 做曲线拟合与平滑（结果作为新工作表列保存的活曲线绘图，不破坏源列；`origin_smooth` 默认 `in_place=False`）。检索内置拟合函数用 `origin_fit(model="list", query="关键词")`（需连接 Origin，不执行拟合；返回 `total_matched`/`has_more`，`has_more=True` 时用更具体的 `query` 缩小范围）。
 4. 导出与保存：
-   - `origin_export(format="png"|"pdf"|"tif"|"svg"|"emf"|"eps", graph_name=..., width=2000, dpi=600)`。
-   - `origin_project(action="save", file="D:/work/myplot.opju")` 保存完整工程（含数据、活曲线链接、样式），以后可用 `origin_project(action="open", file=...)` 重新打开。
-   - 其他未覆盖的 Origin 专属功能：用 `origin_labtalk(script="...")` 执行原生 LabTalk 兜底。
+   - `origin_export(format="png"|"pdf"|"tif"|"svg"|"emf"|"eps", graph_name=..., dpi=600)`：`width`（像素）与 `dpi` 二选一，`width` 优先。默认 `overwrite="replace"` 直接覆盖同名文件（可选 `"rename"`/`"skip"`）；不传 `file`（或别名 `path`）/`output_dir` 时保存到 `ORIGIN_MCP_EXPORT_DIR`（未设则为 `<工程目录>/origin_exports` 或 `~/Documents/origin_exports`），不会写进当前工作目录。批量导出可传 `preview=False`；某张图失败且全部失败时返回工具错误，部分成功看 `partial`/`failed_count`。
+   - `origin_project(action="save", file="D:/work/myplot.opju")` 保存完整工程。`action="new"`/`"open"` 遇到未保存修改会被拦截，须先给 `save_path` 自动保存或用户明确同意 `discard_unsaved=True`。
+   - 其他未覆盖的 Origin 专属功能：用 `origin_labtalk(script="...")` 执行原生 LabTalk 兜底。LabTalk 返回失败状态时会抛工具错误（部分语句可能已执行，先用 `origin_inspect` 核对）；`return_vars` 单项读取失败只记入 `warnings`。
 
 ## 2. 列引用规则（统一无歧义）
 - 整数 `1` 表示第 1 列（A 列），`2` 表示 B 列，以此类推（**1 基**）。
@@ -321,12 +341,13 @@ CHEATSHEET_MD = r"""# Origin 绘图速查（origin_mcp）
 
 ## 3. 角色参数速查（origin_plot）
 - 通用：`x`, `y`, `y_err`（或 `yerr`）, `x_err`（或 `xerr`）, `z`。
-- 分组统计图：`group`（分组列）+ `y`（数值列），`plot_type="grouped_summary_bar"`（可选 errstats='se' 等），箱线/小提琴也支持 `group`。
+- 分组统计图：`group`（分组列）+ `y`（数值列），`plot_type="grouped_summary_bar"`（可选 `errstats='se_mean'`（默认）或 `'sd'` 等），箱线/小提琴也支持 `group`。
 - 气泡/色标：`bubble` 用 `x`, `y`, `size`；`color_mapped_scatter` 用 `x`, `y`, `color_col`；`bubble_color` 用 `x`, `y`, `size`（同列控大小与颜色）。
 - 浮动条：`floating_bar` 用 `low`, `high`（或 `y=[low_col, high_col]`）。
 - 极坐标：`polar_line`/`polar_scatter` 用 `theta`（角度列，度）和 `r`（半径列）。
 - 风玫瑰：`windrose` 用 `direction`（风向角度列）和 `speed`（风速列）。
 - 矩阵图：`heatmap`/`contour`/`contour_lines`/`mesh_3d` 等传 `matrix`；XYZ 三元/曲面/散点传 `x`, `y`, `z`。
+- 特殊图型的额外专有参数放进 `extra_options={...}`；顶层参数名严格校验，拼错参数名会直接报错（不会静默忽略）。
 
 ## 4. Origin 文本格式化转义（用于 title、x_title、y_title、origin_annotate 的 text）
 - 希腊字母：`\g(a)` -> α，`\g(b)` -> β，`\g(c)` -> γ，`\g(D)` -> Δ，`\g(l)` -> λ，`\g(m)` -> μ，`\g(q)` -> θ，`\g(s)` -> σ，`\g(w)` -> ω
@@ -344,7 +365,14 @@ CHEATSHEET_MD = r"""# Origin 绘图速查（origin_mcp）
 {"tool": "origin_plot", "args": {"plot_type": "violin_box", "y": ["B", "C", "D"]}}
 {"tool": "origin_plot", "args": {"plot_type": "heatmap", "matrix": "[MBook1]1"}}
 {"tool": "origin_plot", "args": {"plot_type": "custom", "template": "Scatter", "x": "A", "y": "B"}}
-{"tool": "origin_format", "args": {"graph_name": "Graph1", "preset": "nature", "y_scale": "log10"}}
+{"tool": "origin_format", "args": {"graph_name": "Graph1", "preset": "nature", "axes": {"y_scale": "log10"}}}
 {"tool": "origin_fit", "args": {"method": "nonlinear", "model": "Gauss", "sheet": "Book1", "x": "A", "y": "B"}}
+{"tool": "origin_sheet_ops", "args": {"action": "read", "sheet_ref": "[Book1]1", "cols": ["A", "B"], "start_row": 0, "max_rows": 50}}
 ```
+
+## 6. 卡死恢复、弹窗看门狗与内置 Prompts
+- 弹窗看门狗只在有 MCP 命令执行期间（含超时后子进程仍在跑该命令的期间）工作，只处理目标 Origin PID 的 `#32770` 模态对话框，且只在单个安全按钮（确定/取消/稍后）时点按；绝不点保存/是/否/新建，也绝不向主窗口发 WM_CLOSE 强关。
+- 若某个 Origin 命令超时且迟迟未完成，后续新命令会短暂等待宽限期（`ORIGIN_MCP_BUSY_GRACE` 秒，默认 5，受命令 timeout 的 25% 与 10s 上限约束），超时仍未完成则快速报错而不是无限排队；旧命令完成后自动恢复。
+- 若宿主进程彻底卡死，调用 `origin_session(action="restart_host")`：重启 MCP 自己的 Python 宿主进程（绝不 kill Origin64.exe），只清理无窗口且属于本服务的隐藏实例；若关闭时弹出未保存对话框或超时，会把窗口显示给用户而不丢数据。
+- 内置 4 个 MCP Prompts（在支持 slash command 的客户端里可直接选用）：`origin-quick-plot`（快速出图微调）、`origin-fit-curves`（拟合与参数解读）、`origin-multi-panel-figure`（多面板/双Y 排版）、`origin-open-existing-project`（安全打开已有工程继续编辑）。
 """

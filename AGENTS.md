@@ -8,16 +8,19 @@
 returns a JSON summary plus a PNG preview; never paste matplotlib-rendered images into Origin
 and never replace native Origin objects with static images.
 
-Public surface: 18 MCP tools + 2 resources (`origin://cheatsheet`, `origin://recipes`),
-57 plotting recipes, multi-panel/layout/annotation, styling presets, linear/poly/nonlinear fit
-and smoothing, import/export, project save/open. Transports: MCP `stdio` (default) and
-optional loopback `streamable-http`.
+Public surface: 18 MCP tools + 2 resources (`origin://cheatsheet`, `origin://recipes`)
++ 4 MCP prompts (`origin-quick-plot`, `origin-fit-curves`, `origin-multi-panel-figure`,
+`origin-open-existing-project`), 57 plotting recipes, multi-panel/layout/annotation,
+styling presets, linear/poly/nonlinear fit and smoothing, import/export, project save/open.
+Transports: MCP `stdio` (default) and optional loopback `streamable-http`.
 
 ## Repository Layout
 
 - `src/origin_mcp/`
   - Parent MCP process: `server.py`, `cli.py`, `tools_*.py` (tool schemas/wrappers),
-    `tools_common.py`, `bridge.py` (framed JSON IPC to child process), `watchdog.py`
+    `tools_common.py` (shared arg types, `strip_null_defaults`, `finalize_tool_schemas`),
+    `prompts.py` (`register_prompts` — pure local prompt string builders, no bridge/COM),
+    `bridge.py` (framed JSON IPC to child process), `watchdog.py`
     (`DialogWatchdog` + `origin_pids()`), `protocol.py`, `recipes.py`, `templates.py`,
     `formatting.py`, `errors.py`.
   - Origin COM host child ONLY: `host_worker.py` (entrypoint), `host_handlers.py`
@@ -27,9 +30,10 @@ optional loopback `streamable-http`.
     (`HiddenOriginGuard`, `snapshot_origin_windows`, `origin_window_visible`) watches hidden
     Origin windows via Win32 ctypes (no COM).
 - `tests/` — unit/protocol tests by default; real-Origin tests marked `integration`.
-- `evals/` — `prepare_eval_fixture.py`, `evaluation.xml` (10 read-only QA pairs),
+- `evals/` — `prepare_eval_fixture.py`, `evaluation.xml` (10 multi-hop read-only QA pairs),
   `fixture_manifest.json`, `fixtures/origin_mcp_eval_fixture.opju`, `run_evals.py` (supports
-  `--verify`), `workflow_scenarios.py`.
+  `--verify` and real OpenAI/Anthropic runs), `workflow_scenarios.py`; reports go to
+  `evals/output/` (gitignored; `openai`/`anthropic` SDKs are optional, not in `pyproject.toml`).
 - `examples/` — client config snippets (Claude Desktop, Cursor, VS Code, streamable HTTP).
 - `scripts/` — ad-hoc Origin API/X-Function probe scripts; not shipped runtime code.
 - `docs/superpowers/plans/2026-12-24-origin-mcp.md` — original design plan.
@@ -76,9 +80,37 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
   frames only via `os.write` on fd 1. Logs always stderr. Never print to stdout from server/child.
 - **MCP SDK 2.x**: use `MCPServer` (`from mcp.server`), `ToolError`
   (`mcp.server.mcpserver.exceptions`), `structured_output=False`. Tools return `ok_result(...)` /
-  `bridge_result(...)` with `list[dict, Image]`-style output. Add a new tool by: wrapper in
-  `tools_*.py` (register in `server.create_server`) → handler name in `host_handlers.LAZY_COMMANDS`
-  → `fn(session, params)` in the relevant host domain module → unit test with `FakeBridge`.
+  `bridge_result(...)` which build `CallToolResult` (`structured_content` + compact JSON
+  `TextContent` (`separators=(",", ":")`, `ensure_ascii=False`) + `Image` blocks via `bridge_result`
+  `asyncio.to_thread`). In-process `server.call_tool` raises `ToolError` on failure; the wire returns
+  `is_error=True`. Add a new tool by: wrapper in `tools_*.py` (register in `server.create_server`)
+  → handler name in `host_handlers.LAZY_COMMANDS` → `fn(session, params)` in the relevant host
+  domain module → unit test with `FakeBridge`. Keep total tool count 18 (`len(tools) == 18` tests).
+- **Strict parameter schemas**: `server.create_server` calls `finalize_tool_schemas(mcp)` after
+  registering all 6 tool groups: each `arg_model` is subclassed with `ConfigDict(extra="forbid")`,
+  and `strip_null_defaults` removes ONLY `"default": None`. Never collapse `anyOf` into `type` arrays
+  (`test_tools_unit.py` asserts `exp["width"]["anyOf"]`); schema budget test uses
+  `ensure_ascii=False` compact JSON (`< 43,800` chars / `< 56,500` UTF-8 bytes). New top-level params
+  must be explicitly declared in the wrapper signature (unknown ones are rejected); recipe-specific
+  extras go in `origin_plot.extra_options`. `origin_plot(plot_type='list')` returns brief recipe dicts
+  by default (`verbose=True` for full items) while keeping `"count": 57` for unfiltered calls.
+- **Tool annotations and LabTalk/export errors**: `origin_smooth` is non-destructive by default
+  (`in_place=False`, `destructiveHint=False`); `origin_export` defaults to `overwrite='replace'`
+  (`destructiveHint=True`, optional `preview` param) and never uses interactive `ask`. `origin_labtalk`
+  raises `OriginMcpError` when LabTalk `lt_exec` reports failure (`return_vars` read errors go to
+  `warnings`). `origin_fit(model='list')` is a read-only catalog lookup (in evals allowed only with
+  `model in ('list', 'models')`, and runs before any COM `_op()` fetch on fixture runs).
+- **Bridge timeout / `restart_host` invariants**: commands serialize through FIFO `_call_lock` to the
+  single-threaded host child. `_active_reqs` holds in-flight `(cmd, monotonic)` until matching `resp`;
+  a caller timeout/cancel moves an unfinished `req_id` to `_overdue`, keeps `watchdog_active` set, and
+  new non-shutdown calls fail fast after `min(ORIGIN_MCP_BUSY_GRACE(5s), timeout*0.25, 10s)` busy grace
+  (`_skip_busy_check=True` bypasses for `__shutdown__`). Host child `origin_state` events track
+  `{pid, owned, visible, dde_shield_pid}` in `_owned_state`. `origin_session(action='restart_host')`
+  calls `bridge.restart_host()` in the parent (never dispatches to the stuck child) and never kills
+  `Origin64.exe`. Note `.venv/Scripts/python.exe` on Windows (uv redirector) is a two-stage launcher:
+  `b.process_pid` (`Popen.pid`) is the outer redirector PID whereas `os.getpid()` inside the worker is
+  the inner Python PID; uv's Job Object ensures `proc.kill()` on the outer handle also terminates the
+  inner Python (tests compare inner `worker_pid` to inner `worker_pid`).
 - **Session resolution**: `OriginSession` lives only in the host child and re-resolves
   worksheets/graphs/layers/plots by name on each call; never cache long-lived COM page/plot
   wrappers across commands.
@@ -125,7 +157,24 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
   layers collapse onto the same rect.
 - **`list_windows` kind normalization**: `session_ops.list_windows` `kind_map` must accept both
   singular and plural (`workbook`/`workbooks`, `matrix`/`matrices`, `graph`/`graphs`); missing keys
-  silently fall back to `all`.
+  silently fall back to `all`. Workbook entries and worksheet `origin_inspect` include `sheet_names`
+  (use `OriginSession.collection_count` + indexed `layers[i]` for sheet discovery, never hardcode
+  sheet names or `'1'`). Sheet reads (`origin_sheet_ops(action='read')`) return `total_cols`,
+  `cols_truncated`, `next_cols`, `next_start_row`; `origin_inspect` worksheet previews show at most 20
+  columns per row.
+- **`data_range` vs `range` on plots**: `p.lt_range()` and `_OriginExt` `p.obj.GetRange()` both return
+  graph-internal plot references (e.g. `[Graph1]1!1` or `[Graph1]1!Plot(1)`), NOT source data ranges.
+  To build source `data_range`, match `p.obj.GetDatasetName()` (e.g. `'SpecBook_B'`) against
+  `wks.obj[ci].GetDatasetName()` via indexed iteration (prefix-filter workbook pages via
+  `self._po().GetWorksheetPages()`, then `self._op().find_book('w', bname)` — `GetWorksheetPages`
+  lives on `_po()` COM Application while `find_book` lives on `_op()` originpro module), and format
+  `f"{wks.lt_range(False)}!(X,Y)"` (or `!Y` when no X). Drop COM references and clear local caches
+  before preview export as usual.
+- **Standalone COM probe scripts have NO DialogWatchdog**: scripts that create `OriginSession`
+  directly in their own process run without the parent watchdog. Never run `type -n ...` or untested
+  `LT_execute` strings there — interactive LabTalk errors pop a modal `'注意!'` dialog (`是/否`) and
+  hang COM calls. Probe through `OriginBridge` + `labtalk.exec` (watchdog-protected) or pure COM
+  getters, run Python with `-u`, and clean up only verified owned Origin PIDs gracefully via WM_CLOSE.
 - **DialogWatchdog safety**: parent-process watchdog only touches `#32770` modal dialogs of the
   exact target Origin PID while a bridge request is in flight. Conservative policy: click only a
   single safe OK / Cancel / defer button, never Save/Yes/No/Create, never WM_CLOSE. In
@@ -159,7 +208,17 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
   `find_origin_executable()` launches normally only when no Origin is running; when another Origin is
   already running, never attach to or hide it for `mode='new'`/`--hidden`.
 - **Never discard unsaved work**: `origin_project(action='new'/'open')` blocks when `IsModified`
-  unless `save_path` is provided or `discard_unsaved=True` is explicit.
+  unless `save_path` is provided or `discard_unsaved=True` is explicit. `bridge.restart_host()` and
+  `bridge.aclose()` kill ONLY our own Python host process(es), never `Origin64.exe`. Orphaned
+  hidden-origin cleanup on `restart_host` posts WM_CLOSE only when owned + actually hidden and never
+  clicks Save/Yes; on a modal dialog or close timeout it calls `ShowWindow(SW_SHOW)` to reveal the
+  window to the user instead of discarding data.
+- **Eval safety**: `evals/run_evals.py` enforces `assert_read_only_call` on every tool call
+  (blocks `origin_session` except `status`, so `restart_host`/`detach`/`connect` are blocked in evals;
+  `origin_sheet_ops` `read` only; `origin_plot` `list` only; `origin_fit` `list`/`models` only) and
+  forces `origin_inspect` `preview=False`. `prepare_eval_fixture.py` and `--verify` share `solve_qa`
+  in `run_evals.py` (loaded via `importlib.util.spec_from_file_location`); ground-truth XML answers
+  come from real read-only MCP calls, never hand-typed constants.
 - Integration tests must record `pre_pids = origin_pids()`, close only the owned test PID, and
   assert `origin_pids() == pre_pids` after teardown. Use `origin_pids()` (Toolhelp snapshot, not
   fragile psutil). On the local machine there may be a user Origin running; never force-kill
@@ -180,8 +239,11 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
   `pytest.mark.integration` and `ORIGIN_MCP_RUN_INTEGRATION=1`; `tests/conftest.py` skips them
   otherwise. `test_hidden_guard_origin.py` skips itself when a pre-existing Origin is running; it
   verifies hidden mode still auto-shows on an external title change. Keep `test_tools_unit.py` /
-  `test_mcp_wire.py` read-only tool annotations and `is_error=True` semantics intact. Current baseline:
-  100 unit tests, 10 integration tests, 10/10 evals, 4/4 workflow scenarios.
+  `test_mcp_wire.py` read-only tool annotations and `is_error=True` semantics intact (`origin_smooth`
+  has `readOnlyHint=False` and `destructiveHint=False` by default; `origin_export` has
+  `destructiveHint=True`; 4 prompts asserted by `tests/test_prompts.py` without launching Origin).
+  Current baseline: 140 unit tests, 10 integration tests, 10/10 evals (+ independent black-box
+  read-only subagent verification), 4/4 workflow scenarios.
 - When changing plotting/layout/styling/preview code, run the full integration suite and visually
   inspect updated PNGs in `build/integration_report/pngs/` (and `build/workflow_outputs/Graph*.png`
   after `workflow_scenarios.py`). Read `README.md` or `README.zh.md` architecture/safety sections

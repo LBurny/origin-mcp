@@ -60,7 +60,12 @@ class FakeBridge:
     def __init__(self, tmp_path: Path) -> None:
         self.calls: list[tuple[str, dict[str, Any], float]] = []
         self.tmp_path = tmp_path
+        self.restart_calls = 0
         self.png_path = _make_png(tmp_path / "preview.png")
+
+    async def restart_host(self, graceful_timeout: float = 3.0) -> dict[str, Any]:
+        self.restart_calls += 1
+        return {"restarted": True, "old_host_killed": False}
 
     async def call(self, cmd: str, params: dict[str, Any] | None = None, *, timeout: float = 180.0) -> Any:
         params = params or {}
@@ -74,7 +79,10 @@ class FakeBridge:
         if cmd == "project.op":
             return {"action": params.get("action"), "file": params.get("file"), "project_name": "Untitled"}
         if cmd == "windows.list":
-            return {"total": 1, "windows": [{"name": "Graph1", "kind": "graph"}], "count": 1}
+            return {
+                "total": 1, "count": 1, "offset": 0, "has_more": False, "next_offset": None,
+                "items": [{"type": "graph", "name": "Graph1", "long_name": "", "layers": 1}],
+            }
         if cmd == "inspect.target":
             out = {"target": params.get("target"), "name": params.get("name"), "graph_name": "Graph1"}
             if params.get("preview"):
@@ -151,8 +159,10 @@ def test_exact_18_tools_and_annotations(tmp_path: Path) -> None:
         for ro in ("origin_list_windows", "origin_inspect", "origin_search_templates"):
             assert by_name[ro].annotations.read_only_hint is True
             assert by_name[ro].annotations.destructive_hint is False
-        for de in ("origin_labtalk", "origin_sheet_ops", "origin_smooth"):
+        for de in ("origin_labtalk", "origin_sheet_ops"):
             assert by_name[de].annotations.destructive_hint is True
+        assert by_name["origin_smooth"].annotations.destructive_hint is False
+        assert by_name["origin_export"].annotations.destructive_hint is True
         # Dump with aliases matches MCP wire field names
         dumped = by_name["origin_inspect"].annotations.model_dump(by_alias=True, exclude_none=True)
         assert dumped.get("readOnlyHint") is True
@@ -186,6 +196,12 @@ def test_session_and_project_tools_mapping(tmp_path: Path) -> None:
 
         await server.call_tool("origin_list_windows", {"kind": "graph", "limit": 10, "offset": 5})
         assert fb.calls[-1][0] == "windows.list"
+
+        calls_before_restart = list(fb.calls)
+        r_rst = await server.call_tool("origin_session", {"action": "restart_host"})
+        assert structured(r_rst)["restarted"] is True
+        assert fb.restart_calls == 1
+        assert fb.calls == calls_before_restart  # handled in parent, never sent to a possibly stuck child
 
     run(go())
 

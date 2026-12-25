@@ -17,6 +17,70 @@ from .hidden_guard import HiddenOriginGuard
 from .session import OriginSession, env_flag
 
 
+def _origin_state_event(session: OriginSession) -> dict[str, Any]:
+    return {
+        "type": "event",
+        "name": "origin_state",
+        "pid": session.origin_pid,
+        "owned": bool(session.owned),
+        "visible": bool(session._last_visible),
+        "dde_shield_pid": session._dde_shield_pid,
+    }
+
+
+def run_labtalk(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]:
+    """Execute a LabTalk script and surface failed executions as tool errors."""
+    script = params.get("script") or ""
+    if not isinstance(script, str) or not script.strip():
+        raise OriginMcpError("LabTalk script 不能为空")
+    if len(script) > 50000:
+        raise OriginMcpError("LabTalk 脚本过长（超过 50000 字符）", hint="拆分脚本分步执行")
+    session.ensure_connected()
+    op = session._op()
+    po = session._po()
+    ret = op.lt_exec(script)
+    ok = bool(ret) if ret is not None else True
+    return_vars: dict[str, Any] = {}
+    for v in params.get("return_vars") or []:
+        name = str(v).strip()
+        try:
+            if name.endswith("$") or name.startswith("%"):
+                val = op.get_lt_str(name)
+                try:
+                    f = float(val)
+                    if math.isfinite(f) and name.startswith("%"):
+                        return_vars[name] = f
+                        continue
+                except (TypeError, ValueError):
+                    pass
+                return_vars[name] = val
+            else:
+                val = po.LT_evaluate(name)
+                if isinstance(val, (int, float)):
+                    return_vars[name] = None if (math.isnan(val) or abs(val) > 1e290) else float(val)
+                else:
+                    return_vars[name] = str(val)
+        except Exception as exc:  # noqa: BLE001
+            return_vars[name] = {"error": str(exc)[:120]}
+    if not ok:
+        raise OriginMcpError(
+            "LabTalk 脚本执行失败（Origin 返回失败状态，部分语句可能已执行）",
+            hint=(
+                f"检查脚本语法或 X-Function 参数名（可查阅 Origin 的 .OXF 规范）；脚本开头: {script.strip()[:120]!r}。"
+                "若脚本修改过工程且中途失败，请先用 origin_inspect / origin_list_windows 核对已产生的改动；"
+                "也可用 origin_session(action='show') 显示 Origin 窗口查看是否留下报错弹窗。"
+            ),
+        )
+    warnings: list[str] = []
+    for k, v in return_vars.items():
+        if isinstance(v, dict) and "error" in v:
+            warnings.append(f"return_vars 取回 {k} 失败: {v['error']}")
+    out: dict[str, Any] = {"executed": True, "return_vars": return_vars}
+    if warnings:
+        out["warnings"] = warnings
+    return out
+
+
 def build_dispatcher(busy_event: threading.Event | None = None) -> tuple[
     Callable[[str, dict[str, Any]], Any],
     Callable[[], None],
@@ -26,11 +90,18 @@ def build_dispatcher(busy_event: threading.Event | None = None) -> tuple[
     event_sender: list[Callable[[dict[str, Any]], None]] = [lambda _msg: None]
     command_busy = busy_event if busy_event is not None else threading.Event()
 
+    def emit_state() -> None:
+        try:
+            event_sender[0](_origin_state_event(session))
+        except Exception:
+            pass
+
     def on_pid_change(pid: int | None) -> None:
         try:
             event_sender[0]({"type": "event", "name": "origin_pid", "pid": pid})
         except Exception:
             pass
+        emit_state()
 
     default_visible = env_flag("ORIGIN_MCP_VISIBLE", False)
     if not default_visible:
@@ -89,59 +160,26 @@ def build_dispatcher(busy_event: threading.Event | None = None) -> tuple[
     lazy_cache: dict[str, Callable[[dict[str, Any]], Any]] = {}
 
     def labtalk_exec(params: dict[str, Any]) -> dict[str, Any]:
-        script = params.get("script") or ""
-        if not isinstance(script, str) or not script.strip():
-            raise OriginMcpError("LabTalk script 不能为空")
-        if len(script) > 50000:
-            raise OriginMcpError("LabTalk 脚本过长（超过 50000 字符）", hint="拆分脚本分步执行")
-        session.ensure_connected()
-        op = session._op()
-        po = session._po()
-        ret = op.lt_exec(script)
-        ok = bool(ret) if ret is not None else True
-        return_vars: dict[str, Any] = {}
-        for v in params.get("return_vars") or []:
-            name = str(v).strip()
-            try:
-                if name.endswith("$") or name.startswith("%"):
-                    val = op.get_lt_str(name)
-                    # Numeric % registers like %Z can be numbers; try float if numeric string
-                    try:
-                        f = float(val)
-                        if math.isfinite(f) and name.startswith("%"):
-                            return_vars[name] = f
-                            continue
-                    except (TypeError, ValueError):
-                        pass
-                    return_vars[name] = val
-                else:
-                    val = po.LT_evaluate(name)
-                    if isinstance(val, (int, float)):
-                        return_vars[name] = None if (math.isnan(val) or abs(val) > 1e290) else float(val)
-                    else:
-                        return_vars[name] = str(val)
-            except Exception as exc:  # noqa: BLE001
-                return_vars[name] = {"error": str(exc)[:120]}
-        out: dict[str, Any] = {"executed": ok, "return_vars": return_vars}
-        if not ok:
-            out["note"] = "LabTalk 返回失败状态；若上方有 Origin 弹窗提示请按提示调整脚本"
-        return out
+        return run_labtalk(session, params)
 
     def session_action(params: dict[str, Any]) -> dict[str, Any]:
         action = str(params.get("action") or "status").casefold()
         if action == "status":
-            return session.status()
-        if action == "connect":
-            return session.connect(mode=params.get("mode"), visible=params.get("visible"))
-        if action == "show":
-            return session.set_visible(True)
-        if action == "hide":
-            return session.set_visible(False)
-        if action == "detach":
-            return session.detach()
-        if action == "close_owned":
-            return session.close_owned(confirm=bool(params.get("confirm", False)))
-        raise OriginMcpError(f"未知的 session action: '{action}'", hint="可选: status, connect, show, hide, detach, close_owned")
+            out = session.status()
+        elif action == "connect":
+            out = session.connect(mode=params.get("mode"), visible=params.get("visible"))
+        elif action == "show":
+            out = session.set_visible(True)
+        elif action == "hide":
+            out = session.set_visible(False)
+        elif action == "detach":
+            out = session.detach()
+        elif action == "close_owned":
+            out = session.close_owned(confirm=bool(params.get("confirm", False)))
+        else:
+            raise OriginMcpError(f"未知的 session action: '{action}'", hint="可选: status, connect, show, hide, detach, close_owned")
+        emit_state()
+        return out
 
     handlers["session.action"] = session_action
 
