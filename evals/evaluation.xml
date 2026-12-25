@@ -1,0 +1,43 @@
+<?xml version='1.0' encoding='utf-8'?>
+<evaluation>
+  <qa_pair>
+    <question>在 MCP 资源 origin://recipes（或工具 origin_plot(plot_type='list')）的内置绘图配方目录中，属于类别 bar_column 且 supports_multi_y 为 True 的配方一共有多少个？只回答整数。</question>
+    <answer>8</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>在 MCP 资源 origin://recipes 的内置绘图配方目录中，requires 列表里包含 yerr（Y 误差列）的配方有几个？只回答整数。</question>
+    <answer>2</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>在 MCP 资源 origin://recipes 的内置绘图配方目录中，category 为 polar_special 且 supports_multi_y 为 False 的配方数量是多少？只回答整数。</question>
+    <answer>5</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>在 MCP 资源 origin://recipes 的内置绘图配方目录中，category 为 statistical、requires 里包含 color（颜色映射列）且 supports_multi_y 为 False 的配方，其精确的 key 字符串是什么？只回答该 key。</question>
+    <answer>color_mapped_scatter</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>使用只读工具 origin_search_templates 搜索 query='ternary'（默认 include_internal=False，limit=20 以便一页取全），返回结果 items 里排在第一位的模板 name（注意大小写）是什么？只回答该模板名。</question>
+    <answer>TERNARY</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>使用只读工具 origin_search_templates 搜索 query='windrose'（默认 include_internal=False），满足条件的模板总数 total 是多少？只回答整数。</question>
+    <answer>2</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>阅读 MCP 资源 origin://cheatsheet 中的 Origin 富文本转义规则：若要在图的轴标题或文字标签中显示希腊字母小写 λ（lambda），应写入哪个转义字符串？只回答该转义字符串本身（含反斜杠）。</question>
+    <answer>\g(l)</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>当前 Origin 工程中有一个工作簿名为 ThermoBook。请用只读方式（origin_list_windows、origin_inspect 或 origin_sheet_ops(action='read')）检查它的所有工作表，跳过没有数据行的空白表，比较两个有数据工作表中 B 列数值的最大值；峰值温度更高的那个工作表的 sheet_name 是什么？只回答该工作表名。</question>
+    <answer>Jan_Data</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>当前 Origin 工程中有一个图窗口名为 SpecMultiLayer。用只读工具 origin_inspect 查看它的总图层数 n_layers 以及第 1 图层（layer 字段为 1）的曲线数量 n_plots，把这两个整数相加，只回答求和后的整数。</question>
+    <answer>3</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>当前 Origin 工程中有一个矩阵对象（可通过 origin_list_windows(kind='matrix') 找到它，再用 origin_inspect(target='matrix', name=...) 查看详情）。它的 z_min 与 z_max 相加的结果是多少？只回答数值（例如 7.5）。</question>
+    <answer>7.75</answer>
+  </qa_pair>
+</evaluation>

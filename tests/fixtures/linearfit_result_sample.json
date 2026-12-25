@@ -1,0 +1,207 @@
+{
+ "Notes": {
+  "Description": "进行线性拟合",
+  "UserName": "User",
+  "Time": "2026/12/24 15:50:57",
+  "BaselineMode": "",
+  "Equation": "y = a + b*x",
+  "AutoUpdateMode": "未知",
+  "Weight": "不加权",
+  "SpecialInputHandling": "",
+  "DataFilter": "否"
+ },
+ "Input": {
+  "C1": {
+   "X": "[FitProbe]Sheet1!A\"XFit\"",
+   "X_Excel": "[FitProbe]Sheet1!A\"XFit\"",
+   "D": "[FitProbe]Sheet1!B\"YLinear\"",
+   "D_Excel": "[FitProbe]Sheet1!B\"YLinear\"",
+   "R": "[1*:41*]"
+  }
+ },
+ "MaskedData": {
+  "MaskedRows": "没有屏蔽数据"
+ },
+ "MissingData": {
+  "MissingRows": "没有缺失值"
+ },
+ "Parameters": {
+  "Intercept": {
+   "Value": 1.452706550522647,
+   "Shared": 0.0,
+   "Error": 0.03789274564969833,
+   "tValue": 38.337326198325044,
+   "Prob": 1.417836113722544e-32,
+   "LCL": 1.3760612379617398,
+   "UCL": 1.5293518630835543,
+   "Dependency": -1.23456789e-300,
+   "ConfInterval": 0.07664531256090726
+  },
+  "Slope": {
+   "Value": 2.2979730801393727,
+   "Shared": 0.0,
+   "Error": 0.006522576570815785,
+   "tValue": 352.310632951598,
+   "Prob": 6.081013639076686e-70,
+   "LCL": 2.284779923734339,
+   "UCL": 2.3111662365444063,
+   "Dependency": -1.23456789e-300,
+   "ConfInterval": 0.013193156405033598
+  },
+  "Footnote": "\\b(\\c33458743(斜率显著不同于零(参见方差分析表)。))\n已使用Reduced Chi-Sqr的开方根缩放标准误差。\n\\p100(\\b(\\c33458743(执行了表观拟合)))"
+ },
+ "RegStats": {
+  "C1": {
+   "N": 41.0,
+   "DOF": 39.0,
+   "ReducedChiSq": 0.015262661837573108,
+   "SSR": 0.5952438116653512,
+   "Correlation": 0.9998429345070572,
+   "Rvalue": 0.9998429345070565,
+   "RSqCOD": 0.9996858936836821,
+   "AdjRSq": 0.9996778396755713,
+   "RMSESD": 0.12354214599711755,
+   "NormResiduals": 0.7715204544698417,
+   "RobustRSS": 0.0,
+   "RSDR": 0.0
+  },
+  "Footnote": ""
+ },
+ "Summary": {
+  "R1": {
+   "Intercept_Value": 1.452706550522647,
+   "Intercept_Error": 0.03789274564969833,
+   "Slope_Value": 2.2979730801393727,
+   "Slope_Error": 0.006522576570815785,
+   "Stats_AdjRSquare": 0.9996778396755713
+  }
+ },
+ "ANOVAs": {
+  "Model1": {
+   "DOF": 1.0,
+   "SSq": 1894.4440493899804,
+   "MeanSq": 1894.4440493899804,
+   "FValue": 124122.78209075573,
+   "PValue": 6.26158199263697e-70
+  },
+  "Error1": {
+   "DOF": 39.0,
+   "SSq": 0.5952438116653512,
+   "MeanSq": 0.015262661837573108,
+   "FValue": "",
+   "PValue": ""
+  },
+  "Total1": {
+   "DOF": 40.0,
+   "SSq": 1895.0392932016457,
+   "FValue": "",
+   "PValue": ""
+  },
+  "Footnote": "\\b(\\c33458743(在0.05的水平下，斜率显著不同于零。))"
+ },
+ "LackFit": "",
+ "Outliers": "",
+ "Covariance": "",
+ "Correlation": "",
+ "Graph1": {
+  "Picture": {
+   "Picture_Col": ""
+  }
+ },
+ "GraphInfo": {
+  "Graph1": {
+   "Picture": {
+    "Picture_Col": {
+     "Plot1": {
+      "DataIndex": {
+       "From": 0.0,
+       "To": 0.0
+      },
+      "TableID": 536944896.0,
+      "SourcePlotType": 201.0,
+      "PlotType": 200.0
+     }
+    }
+   }
+  },
+  "Graph2": {
+   "Picture": {
+    "Picture_Col": {
+     "Plot1": {
+      "DataIndex": {
+       "From": 0.0,
+       "To": 0.0
+      },
+      "TableID": 536944917.0,
+      "PlotType": 201.0
+     }
+    }
+   }
+  },
+  "Graph3": {
+   "Picture": {
+    "Picture_Col": {
+     "Plot1": {
+      "DataIndex": {
+       "From": 0.0,
+       "To": 0.0
+      },
+      "TableID": 536944912.0,
+      "PlotType": 219.0
+     }
+    }
+   }
+  },
+  "Graph4": {
+   "Picture": {
+    "Picture_Col": {
+     "Plot1": {
+      "DataIndex": {
+       "From": 0.0,
+       "To": 0.0
+      },
+      "TableID": 536944928.0,
+      "PlotType": 201.0
+     }
+    }
+   }
+  },
+  "Graph7": {
+   "Picture": {
+    "Picture_Col": {
+     "Plot1": {
+      "DataIndex": {
+       "From": 0.0,
+       "To": 0.0
+      },
+      "TableID": 536944720.0,
+      "PlotType": 230.0
+     }
+    }
+   }
+  }
+ },
+ "Graph2": {
+  "Picture": {
+   "Picture_Col": ""
+  }
+ },
+ "Graph3": {
+  "Picture": {
+   "Picture_Col": ""
+  }
+ },
+ "Graph4": {
+  "Picture": {
+   "Picture_Col": ""
+  }
+ },
+ "Graph5": "",
+ "Graph6": "",
+ "Graph7": {
+  "Picture": {
+   "Picture_Col": ""
+  }
+ },
+ "Graph10001": ""
+}

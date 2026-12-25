@@ -1,0 +1,31 @@
+{
+  "fixture_file": "evals/fixtures/origin_mcp_eval_fixture.opju",
+  "books": {
+    "thermo": "ThermoBook",
+    "spec": "SpecBook"
+  },
+  "sheets": {
+    "thermo_default": "ThermoBook!1",
+    "jan": "[ThermoBook]2",
+    "feb": "[ThermoBook]3",
+    "spec": "SpecBook!1"
+  },
+  "matrix_ref": "[EvalGrid]1",
+  "matrix_book": "EvalGrid",
+  "graphs": {
+    "multi": "SpecMultiLayer",
+    "scatter": "SimpleScatter"
+  },
+  "expected_answers": {
+    "1": "8",
+    "2": "2",
+    "3": "5",
+    "4": "color_mapped_scatter",
+    "5": "TERNARY",
+    "6": "2",
+    "7": "\\g(l)",
+    "8": "Jan_Data",
+    "9": "3",
+    "10": "7.75"
+  }
+}

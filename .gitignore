@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+origin_exports/
+evals/output/
+
+# Local MCP client configuration (machine-specific absolute paths)
+.mcp.json
+
+# Editor / OS artifacts
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,152 @@
+# AGENTS.md
+
+## Project
+
+`origin-mcp` is a local Windows MCP server that drives **OriginPro 2027** through the official
+`originpro` package / COM (`OriginExt`) to create **native, live, editable Origin objects**
+(worksheets, matrices, graph pages, curves, fit curves). Every plotting/modification tool
+returns a JSON summary plus a PNG preview; never paste matplotlib-rendered images into Origin
+and never replace native Origin objects with static images.
+
+Public surface: 18 MCP tools + 2 resources (`origin://cheatsheet`, `origin://recipes`),
+57 plotting recipes, multi-panel/layout/annotation, styling presets, linear/poly/nonlinear fit
+and smoothing, import/export, project save/open. Transports: MCP `stdio` (default) and
+optional loopback `streamable-http`.
+
+## Repository Layout
+
+- `src/origin_mcp/`
+  - Parent MCP process: `server.py`, `cli.py`, `tools_*.py` (tool schemas/wrappers),
+    `tools_common.py`, `bridge.py` (framed JSON IPC to child process), `watchdog.py`
+    (`DialogWatchdog` + `origin_pids()`), `protocol.py`, `recipes.py`, `templates.py`,
+    `formatting.py`, `errors.py`.
+  - Origin COM host child ONLY: `host_worker.py` (entrypoint), `host_handlers.py`
+    (lazy command dispatcher + `session.*` / `labtalk.exec`), and domain ops:
+    `session.py`, `session_ops.py`, `data_ops.py`, `plotting.py`, `styling.py`,
+    `analysis_ops.py`, `io_ops.py`, `lt_utils.py`, `parsers.py`.
+- `tests/` — unit/protocol tests by default; real-Origin tests marked `integration`.
+- `evals/` — `prepare_eval_fixture.py`, `evaluation.xml` (10 read-only QA pairs),
+  `run_evals.py` (supports `--verify`), `workflow_scenarios.py`.
+- `scripts/` — ad-hoc Origin API/X-Function probe scripts; not shipped runtime code.
+- `docs/superpowers/plans/2026-12-24-origin-mcp.md` — original design plan.
+- `build/`, `.venv/`, caches — generated/ignored; integration PNGs go to
+  `build/integration_report/pngs/`, workflow outputs to `build/workflow_outputs/`.
+
+## Commands (Windows, Git Bash; use `uv` or `.venv/Scripts/python.exe` — bare `python` is a Store alias)
+
+```bash
+uv sync && uv pip install -e .                  # setup editable package (creates .venv/Scripts/origin-mcp.exe)
+
+uv run pytest -q                               # unit + protocol tests (default addopts excludes integration)
+
+# Full real-Origin integration suite (all 9 tests, ~2 min; starts and closes a dedicated Origin):
+ORIGIN_MCP_RUN_INTEGRATION=1 .venv/Scripts/python.exe -m pytest -m integration -o addopts= -v --tb=short -p no:cacheprovider
+
+# Core 7 integration tests only:
+ORIGIN_MCP_RUN_INTEGRATION=1 .venv/Scripts/python.exe -m pytest tests/test_integration_origin.py -m integration -o addopts= -v
+
+# Evals / scenarios (sequential; each uses its own owned Origin and asserts no PID leaks):
+uv run python evals/prepare_eval_fixture.py     # rebuild fixture .opju + evaluation.xml + manifest
+uv run python evals/run_evals.py --verify       # expect 10/10 passed
+uv run python evals/workflow_scenarios.py       # expect 4/4 scenarios OK
+
+# Run server manually:
+.venv/Scripts/origin-mcp.exe --transport stdio --mode attach
+.venv/Scripts/origin-mcp.exe --transport stdio --hidden   # silent background mode (hidden dedicated Origin)
+.venv/Scripts/origin-mcp.exe --transport streamable-http --host 127.0.0.1 --port 8765
+```
+
+No ruff/lint config is committed; if ruff is available, check for undefined names with
+`ruff check --select F821,F823 src/origin_mcp evals tests`. Python is pinned to 3.12 (`pyproject.toml`,
+`.python-version`).
+
+## Architecture Boundaries / Rules
+
+- **COM isolation**: `originpro` / `OriginExt` must only be imported and called inside the host
+  child (`host_worker.py` → `host_handlers.build_dispatcher()` → domain ops). Parent tools call
+  `bridge.call(cmd, params, timeout=...)` only. `tools_common.bridge_result` wraps results into
+  `CallToolResult` with JSON + `Image` blocks.
+- **stdio cleanliness**: `host_worker.py` redirects `sys.stdout = sys.stderr` and writes protocol
+  frames only via `os.write` on fd 1. Logs always stderr. Never print to stdout from server/child.
+- **MCP SDK 2.x**: use `MCPServer` (`from mcp.server`), `ToolError`
+  (`mcp.server.mcpserver.exceptions`), `structured_output=False`. Tools return `ok_result(...)` /
+  `bridge_result(...)` with `list[dict, Image]`-style output. Add a new tool by: wrapper in
+  `tools_*.py` (register in `server.create_server`) → handler name in `host_handlers.LAZY_COMMANDS`
+  → `fn(session, params)` in the relevant host domain module → unit test with `FakeBridge`.
+- **Session resolution**: `OriginSession` lives only in the host child and re-resolves
+  worksheets/graphs/layers/plots by name on each call; never cache long-lived COM page/plot
+  wrappers across commands.
+- **Silent/hidden mode**: `--hidden` or `ORIGIN_MCP_VISIBLE=0` sets `OriginSession(default_visible=False)`
+  and always forces `mode='new'` (a dedicated hidden instance) so it never attaches to or hides the
+  user's open Origin. `OriginSession.connect(visible=False)` must call `_apply_visible(False)` even when
+  already connected; `op.set_show(False)` hides the window while tools keep working normally.
+  `shutdown_cleanup()` and `detach()` close an owned hidden instance (no invisible orphan) but only
+  detach attached/visible Origins.
+- **Native objects only**: fitted/smoothed curves are written as new worksheet columns and
+  plotted as live Origin data; keep source columns intact unless explicitly requested.
+
+## Critical Origin 2027 / COM Gotchas
+
+- **Never hold `_OriginExt` `DataPlot`/`Plot` wrappers across `expGraph` preview export**
+  (`GPage.save_fig` / `render_graph_preview`): drop local `main_plots`/`p`/`pl`/`pls` references and
+  call `gc.collect()` immediately before `_preview_and_summary`. `render_graph_preview` re-resolves
+  a fresh `GraphPage` with `originpro.find_graph(name)`. Holding a Plot wrapper alive during export
+  corrupts Origin's internal curve entry and later causes COM errors / `Origin64.exe` AV crashes.
+  Keeping `GraphPage`/`GraphLayer` wrappers alive is safe.
+- **Avoid `IEnumVARIANT` collection iteration**: use `session.collection_count` /
+  `collection_items` (indexed `col[i]`) and `session.indexed_plots` (`gl.obj.DataPlots[i]`).
+  Collection indexing is 0-based on `_OriginExt` layers (`gp[i]` / `gp(i)`).
+- **Multi-layer styling**: `styling._apply_axes_style` presets include `axes.margins`; applying
+  margins resets each layer's `left/top/width/height` to the page-margin box. Only apply margins
+  for single-layer graphs or explicit `axes.margins`; otherwise merged panels / double-Y / inset
+  layers collapse onto the same rect.
+- **`list_windows` kind normalization**: `session_ops.list_windows` `kind_map` must accept both
+  singular and plural (`workbook`/`workbooks`, `matrix`/`matrices`, `graph`/`graphs`); missing keys
+  silently fall back to `all`.
+- **DialogWatchdog safety**: parent-process watchdog only touches `#32770` modal dialogs of the
+  exact target Origin PID while a bridge request is in flight. Conservative policy: click only a
+  single safe OK / Cancel / defer button, never Save/Yes/No/Create, never WM_CLOSE. In
+  `_dismiss_nonblocking`, run structural guards first, then fetch `_child_texts(hwnd)` before
+  deciding; do not call `plan_dismiss_action([])` as a pre-check.
+- **Official X-Function specs** live in UTF-8 XML at
+  `C:\Program Files\OriginLab\Origin2027\X-Functions\<Category>\<name>.OXF`. Verified semantics:
+  `merge_graph graphs` string is LF-separated (`char(10)$`), `row`/`col` grid, `leftmg/rightmg/topmg/bottommg`
+  margins, `labeltext` = `none|capitalA|a|custom`; `laylink destlayers` accepts a colon range
+  (`"1:3"`) or single index (`"2"`), not space-separated lists. Check `.OXF` before guessing params.
+- **Never attach a debugger that blanket-`DBG_CONTINUE`s exceptions** when diagnosing Origin:
+  it alters Origin's internal `COKPageManager` state and creates artificial deterministic crashes.
+  Validate stability with real integration runs without a debugger.
+
+## Safety Rules (non-negotiable)
+
+- **Never close/kill a user's pre-existing Origin**. Only close an Origin created by this service
+  in `mode="new"` (`session.owned == True`) via `session.close_owned(confirm=True)` / its own COM
+  handle. Default `attach`/shutdown/detach releases COM (`Exit(True)`) and never closes the user's
+  Origin; the exception is an owned **hidden** instance (silent mode), which `detach()` /
+  `shutdown_cleanup()` close on purpose so it does not leak as an invisible process.
+- **Never discard unsaved work**: `origin_project(action='new'/'open')` blocks when `IsModified`
+  unless `save_path` is provided or `discard_unsaved=True` is explicit.
+- Integration tests must record `pre_pids = origin_pids()`, close only the owned test PID, and
+  assert `origin_pids() == pre_pids` after teardown. Use `origin_pids()` (Toolhelp snapshot, not
+  fragile psutil). On the local machine there may be a user Origin running; never force-kill
+  unknown Origin processes. If Origin auto-spawns `/restart` UNTITLED recovery instances from
+  crashed test runs, close only those specific PIDs gracefully via `CloseMainWindow()` (WM_CLOSE),
+  never `taskkill /F`.
+- No secrets/tokens in repo or memory files.
+
+## Conventions / Verification
+
+- Python 3.12, `from __future__ import annotations`, type hints; user-facing errors are
+  `OriginMcpError(message, hint=...)` (Chinese messages/hints) converted with `as_tool_error`.
+  Logging goes through `logging` to stderr; never stdout.
+- Domain functions run in host child and return JSON-safe dicts (numpy scalars/arrays normalized by
+  `host_worker._sanitize_json`). Lazy imports keep child startup fast and avoid importing `originpro`
+  in parent.
+- Unit tests use `FakeBridge`/fake sessions and must not launch Origin. Real-Origin tests require
+  `pytest.mark.integration` and `ORIGIN_MCP_RUN_INTEGRATION=1`; `tests/conftest.py` skips them
+  otherwise. Keep `test_tools_unit.py` / `test_mcp_wire.py` read-only tool annotations and
+  `is_error=True` semantics intact.
+- When changing plotting/layout/styling/preview code, run the full integration suite and visually
+  inspect updated PNGs in `build/integration_report/pngs/` (and `build/workflow_outputs/Graph*.png`
+  after `workflow_scenarios.py`). Read `README.md` (Chinese) architecture/safety sections before
+  modifying `session.py`, `bridge.py`, or `watchdog.py`.

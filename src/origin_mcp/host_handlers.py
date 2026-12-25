@@ -1,0 +1,176 @@
+"""Command handlers executed inside the Origin host child process.
+
+Imports of domain operation modules and originpro are lazy so child startup is
+fast and read-only/local commands do not launch Origin.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from collections.abc import Callable
+from typing import Any
+
+from .errors import OriginMcpError
+from .session import OriginSession, env_flag
+
+
+def build_dispatcher() -> tuple[
+    Callable[[str, dict[str, Any]], Any],
+    Callable[[], None],
+    Callable[[Callable[[dict[str, Any]], None]], None],
+]:
+    handlers: dict[str, Callable[[dict[str, Any]], Any]] = {}
+    event_sender: list[Callable[[dict[str, Any]], None]] = [lambda _msg: None]
+
+    def on_pid_change(pid: int | None) -> None:
+        try:
+            event_sender[0]({"type": "event", "name": "origin_pid", "pid": pid})
+        except Exception:
+            pass
+
+    default_visible = env_flag("ORIGIN_MCP_VISIBLE", True)
+    if not default_visible:
+        # Hidden/silent mode always uses a dedicated hidden Origin rather than hiding the user's instance
+        default_mode = "new"
+    else:
+        default_mode = os.environ.get("ORIGIN_MCP_MODE", "").strip().casefold()
+        if default_mode not in ("attach", "new"):
+            default_mode = "attach"
+    session = OriginSession(
+        default_mode=default_mode,
+        on_pid_change=on_pid_change,
+        default_visible=default_visible,
+    )
+
+    # Lazy command table: command name -> (module_name, function_name)
+    # Each module function signature: fn(session, params: dict) -> dict | Any
+    LAZY_COMMANDS: dict[str, tuple[str, str]] = {
+        # Session / project
+        "project.op": ("origin_mcp.session_ops", "project_op"),
+        "windows.list": ("origin_mcp.session_ops", "list_windows"),
+        "inspect.target": ("origin_mcp.session_ops", "inspect_target"),
+        # Data
+        "data.import_file": ("origin_mcp.data_ops", "import_file"),
+        "data.write_columns": ("origin_mcp.data_ops", "write_columns"),
+        "data.write_matrix": ("origin_mcp.data_ops", "write_matrix"),
+        "data.sheet_ops": ("origin_mcp.data_ops", "sheet_ops"),
+        # Plotting / layout / annotation
+        "plot.create": ("origin_mcp.plotting", "create_plot"),
+        "plot.add": ("origin_mcp.plotting", "add_plot_to_graph"),
+        "plot.layout": ("origin_mcp.plotting", "graph_layout"),
+        "plot.annotate": ("origin_mcp.plotting", "annotate_graph"),
+        # Styling
+        "style.apply": ("origin_mcp.styling", "apply_format"),
+        # Analysis
+        "analysis.fit": ("origin_mcp.analysis_ops", "run_fit"),
+        "analysis.smooth": ("origin_mcp.analysis_ops", "run_smooth"),
+        # Export
+        "io.export": ("origin_mcp.io_ops", "export_graphs"),
+    }
+    # Resolved handlers cached once imported
+    lazy_cache: dict[str, Callable[[dict[str, Any]], Any]] = {}
+
+    def labtalk_exec(params: dict[str, Any]) -> dict[str, Any]:
+        script = params.get("script") or ""
+        if not isinstance(script, str) or not script.strip():
+            raise OriginMcpError("LabTalk script 不能为空")
+        if len(script) > 50000:
+            raise OriginMcpError("LabTalk 脚本过长（超过 50000 字符）", hint="拆分脚本分步执行")
+        session.ensure_connected()
+        op = session._op()
+        po = session._po()
+        ret = op.lt_exec(script)
+        ok = bool(ret) if ret is not None else True
+        return_vars: dict[str, Any] = {}
+        for v in params.get("return_vars") or []:
+            name = str(v).strip()
+            try:
+                if name.endswith("$") or name.startswith("%"):
+                    val = op.get_lt_str(name)
+                    # Numeric % registers like %Z can be numbers; try float if numeric string
+                    try:
+                        f = float(val)
+                        if math.isfinite(f) and name.startswith("%"):
+                            return_vars[name] = f
+                            continue
+                    except (TypeError, ValueError):
+                        pass
+                    return_vars[name] = val
+                else:
+                    val = po.LT_evaluate(name)
+                    if isinstance(val, (int, float)):
+                        return_vars[name] = None if (math.isnan(val) or abs(val) > 1e290) else float(val)
+                    else:
+                        return_vars[name] = str(val)
+            except Exception as exc:  # noqa: BLE001
+                return_vars[name] = {"error": str(exc)[:120]}
+        out: dict[str, Any] = {"executed": ok, "return_vars": return_vars}
+        if not ok:
+            out["note"] = "LabTalk 返回失败状态；若上方有 Origin 弹窗提示请按提示调整脚本"
+        return out
+
+    def session_action(params: dict[str, Any]) -> dict[str, Any]:
+        action = str(params.get("action") or "status").casefold()
+        if action == "status":
+            return session.status()
+        if action == "connect":
+            return session.connect(mode=params.get("mode"), visible=params.get("visible"))
+        if action == "show":
+            return session.set_visible(True)
+        if action == "hide":
+            return session.set_visible(False)
+        if action == "detach":
+            return session.detach()
+        if action == "close_owned":
+            return session.close_owned(confirm=bool(params.get("confirm", False)))
+        raise OriginMcpError(f"未知的 session action: '{action}'", hint="可选: status, connect, show, hide, detach, close_owned")
+
+    handlers["session.action"] = session_action
+
+    def session_begin(_params: dict[str, Any]) -> dict[str, Any]:
+        session.ensure_connected()
+        r = session._app.BeginSession()
+        return {"begun": True, "ret": str(r)}
+
+    def session_end(_params: dict[str, Any]) -> dict[str, Any]:
+        if session._app is None:
+            return {"ended": False}
+        r = session._app.EndSession()
+        return {"ended": True, "ret": str(r)}
+
+    handlers["session.begin"] = session_begin
+    handlers["session.end"] = session_end
+    # Convenience aliases used in tests/tools
+    handlers["session.connect"] = lambda p: session.connect(mode=p.get("mode"), visible=p.get("visible"))
+    handlers["session.close_owned"] = lambda p: session.close_owned(confirm=bool(p.get("confirm", False)))
+    handlers["labtalk.exec"] = labtalk_exec
+
+    handlers["ping"] = lambda _p: {"pong": True}
+
+    def dispatch(cmd: str, params: dict[str, Any]) -> Any:
+        if cmd in handlers:
+            return handlers[cmd](params)
+        if cmd in lazy_cache:
+            return lazy_cache[cmd](params)
+        if cmd in LAZY_COMMANDS:
+            import importlib
+
+            mod_name, fn_name = LAZY_COMMANDS[cmd]
+            try:
+                mod = importlib.import_module(mod_name)
+            except ModuleNotFoundError as exc:
+                raise OriginMcpError(f"内部功能模块尚未就绪 ({mod_name})", hint="确认已安装最新代码并重启 MCP 服务") from exc
+            fn = getattr(mod, fn_name)
+            wrapped = lambda p, _fn=fn: _fn(session, p)  # noqa: E731
+            lazy_cache[cmd] = wrapped
+            return wrapped(params)
+        raise OriginMcpError(f"宿主进程收到未知命令 '{cmd}'", hint="调用方与宿主进程版本不一致时重启 MCP 服务")
+
+    def cleanup() -> None:
+        session.shutdown_cleanup()
+
+    def set_event_sender(sender: Callable[[dict[str, Any]], None]) -> None:
+        event_sender[0] = sender
+
+    return dispatch, cleanup, set_event_sender

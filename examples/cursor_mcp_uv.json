@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "origin-mcp": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "C:\\path\\to\\origin-mcp",
+        "--no-sync",
+        "origin-mcp",
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "ORIGIN_MCP_MODE": "attach"
+      }
+    }
+  }
+}

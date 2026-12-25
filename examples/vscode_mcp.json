@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "origin-mcp": {
+      "type": "stdio",
+      "command": "C:\\path\\to\\origin-mcp\\.venv\\Scripts\\origin-mcp.exe",
+      "args": ["--transport", "stdio"]
+    },
+    "origin-mcp-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp"
+    }
+  }
+}
