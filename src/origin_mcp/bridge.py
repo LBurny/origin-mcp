@@ -53,6 +53,8 @@ class OriginBridge:
         self.watchdog_active = threading.Event()
         self._inflight = 0
         self._wd: DialogWatchdog | None = None
+        self._external_open_event = threading.Event()
+        self._watch_task: asyncio.Task | None = None
 
     @property
     def is_alive(self) -> bool:
@@ -77,9 +79,57 @@ class OriginBridge:
             self._start_lock = asyncio.Lock()
         async with self._start_lock:
             if self.is_alive:
+                self._ensure_watch_task()
                 return
             self._closing = False
             self._spawn_process()
+            self._ensure_watch_task()
+
+    def _ensure_watch_task(self) -> None:
+        if self._closing:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = self._watch_task
+        if task is not None and not task.done() and task.get_loop() is loop:
+            return
+        self._watch_task = loop.create_task(self._watch_external_opens())
+
+    async def _watch_external_opens(self) -> None:
+        """Reveal a hidden Origin when its window changes due to an external project open.
+
+        The host-side guard emits `hidden_external_open` when a double-clicked .opju arrives
+        through Origin's DDE handler while a silent-mode Origin is hidden; we respond by
+        calling `session.action show` so the project becomes visible to the user.
+        """
+        while not self._closing:
+            await asyncio.sleep(0.15)
+            if not self._external_open_event.is_set():
+                continue
+            self._external_open_event.clear()
+            with self._pending_lock:
+                busy = self._inflight > 0
+            if busy:
+                self._external_open_event.set()
+                await asyncio.sleep(0.1)
+                continue
+            for attempt in range(3):
+                if self._closing:
+                    return
+                try:
+                    res = await self.call("session.action", {"action": "show"}, timeout=30.0)
+                    logger.info(
+                        "Hidden Origin auto-shown after external project open (visible=%s)",
+                        res.get("visible") if isinstance(res, dict) else "?",
+                    )
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Hidden Origin auto-show failed (attempt %d/3): %s", attempt + 1, exc)
+                    await asyncio.sleep(0.5)
 
     def _spawn_process(self) -> None:
         logger.info("Spawning Origin host process: %s", " ".join(self._worker_cmd))
@@ -94,6 +144,7 @@ class OriginBridge:
         )
         self._proc = proc
         self._stderr_tail.clear()
+        self._external_open_event.clear()
 
         t_out = threading.Thread(target=self._reader_loop, args=(proc,), name="origin-bridge-reader", daemon=True)
         t_err = threading.Thread(target=self._stderr_loop, args=(proc,), name="origin-bridge-stderr", daemon=True)
@@ -140,6 +191,8 @@ class OriginBridge:
                             self.origin_pid = int(msg["pid"]) if msg.get("pid") is not None else None
                         except (TypeError, ValueError):
                             pass
+                    elif msg.get("name") == "hidden_external_open":
+                        self._external_open_event.set()
                     continue
                 if mtype == "resp":
                     rid = msg.get("id")
@@ -249,6 +302,14 @@ class OriginBridge:
 
     async def aclose(self) -> None:
         self._closing = True
+        watch_task = self._watch_task
+        self._watch_task = None
+        if watch_task is not None and not watch_task.done() and watch_task is not asyncio.current_task():
+            watch_task.cancel()
+            try:
+                await watch_task
+            except (asyncio.CancelledError, Exception):
+                pass
         proc = self._proc
         if proc is not None and proc.poll() is None:
             # Ask child to clean up (detach user Origin; close owned hidden Origin) and exit

@@ -43,7 +43,7 @@ SERVER_INSTRUCTIONS = """你是连接本地 OriginPro 的科研绘图助手（or
 - 列引用：1 基整数（1=A列, 2=B列）、列字母（'A','B'）或列长名；x='#' 表示用行号作 X。工作表优先用 sheet_ref='[Book1]1'。
 - Origin 文本转义：\\g(a)=α, \\+(2)=上标2, \\-(...)=下标, \\b(...)=粗体（详见资源 origin://cheatsheet）。
 - 不破坏用户数据：新建数据默认新建工作簿；origin_project 的 new/open 遇到未保存修改会被拦截，除非用户明确同意（discard_unsaved=True 或先保存 save_path）。
-- 不关闭用户的 Origin：origin_session(action='detach') 只断开连接保留窗口；MCP 服务退出时也只会断开连接，绝不关闭用户正在使用的 Origin（静默模式下服务自建的隐藏实例会在退出/detach 时自动关闭，避免不可见进程残留）。
+- 不关闭用户的 Origin：origin_session(action='detach') 只断开连接保留窗口；MCP 服务退出时也只会断开连接，绝不关闭用户正在使用的 Origin（静默模式下服务自建的隐藏实例会在退出/detach 时自动关闭，避免不可见进程残留；外部双击打开工程落到隐藏实例时会自动显示窗口）。
 """
 
 

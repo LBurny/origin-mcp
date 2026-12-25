@@ -67,6 +67,8 @@ Start the server with `--hidden` or set `ORIGIN_MCP_VISIBLE=0`:
 
 The first Origin call creates a dedicated hidden Origin instance with mode new, even when attach mode is configured. Plotting, fitting, and export tools work normally and return PNG previews. The hidden instance closes when the server exits or when detached while still hidden. Use `origin_session(action="show")` to display it and `origin_session(action="hide")` to hide it again. Save the project with `origin_project(action="save", file="...")` before exit if you need to keep it.
 
+Origin registers itself as the DDE server for `.opju` files, so double-clicking a project while a hidden instance is running hands the open request to that hidden instance. origin-mcp watches the hidden instance's window title and modal dialogs and automatically shows the Origin window when an external open changes them, so the project becomes visible instead of appearing to do nothing.
+
 ## Tools
 
 The server exposes 18 MCP tools:

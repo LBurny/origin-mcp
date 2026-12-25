@@ -8,20 +8,23 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from collections.abc import Callable
 from typing import Any
 
 from .errors import OriginMcpError
+from .hidden_guard import HiddenOriginGuard
 from .session import OriginSession, env_flag
 
 
-def build_dispatcher() -> tuple[
+def build_dispatcher(busy_event: threading.Event | None = None) -> tuple[
     Callable[[str, dict[str, Any]], Any],
     Callable[[], None],
     Callable[[Callable[[dict[str, Any]], None]], None],
 ]:
     handlers: dict[str, Callable[[dict[str, Any]], Any]] = {}
     event_sender: list[Callable[[dict[str, Any]], None]] = [lambda _msg: None]
+    command_busy = busy_event if busy_event is not None else threading.Event()
 
     def on_pid_change(pid: int | None) -> None:
         try:
@@ -42,6 +45,20 @@ def build_dispatcher() -> tuple[
         on_pid_change=on_pid_change,
         default_visible=default_visible,
     )
+    # When silent mode owns a hidden Origin, Origin's DDE file association hands external
+    # double-click opens to that hidden window. Watch its title/dialogs and ask the parent
+    # to show it so the opened project is visible to the user.
+    open_guard = HiddenOriginGuard(
+        pid_getter=lambda: session.origin_pid,
+        active_getter=lambda: bool(session.owned and not session._last_visible and session.origin_pid is not None),
+        busy_event=command_busy,
+        on_external_open=lambda info: event_sender[0]({
+            "type": "event",
+            "name": "hidden_external_open",
+            **info,
+        }),
+    )
+    guard_state = {"started": False}
 
     # Lazy command table: command name -> (module_name, function_name)
     # Each module function signature: fn(session, params: dict) -> dict | Any
@@ -168,9 +185,15 @@ def build_dispatcher() -> tuple[
         raise OriginMcpError(f"宿主进程收到未知命令 '{cmd}'", hint="调用方与宿主进程版本不一致时重启 MCP 服务")
 
     def cleanup() -> None:
+        open_guard.stop()
+        if open_guard.is_alive():
+            open_guard.join(timeout=1.5)
         session.shutdown_cleanup()
 
     def set_event_sender(sender: Callable[[dict[str, Any]], None]) -> None:
         event_sender[0] = sender
+        if os.name == "nt" and not guard_state["started"]:
+            guard_state["started"] = True
+            open_guard.start()
 
     return dispatch, cleanup, set_event_sender

@@ -96,6 +96,26 @@ def test_bridge_timeout_and_crash_recovery_respawns_child() -> None:
     asyncio.run(scenario())
 
 
+def test_bridge_auto_shows_hidden_origin_on_external_open_event() -> None:
+    async def scenario() -> None:
+        b = OriginBridge(worker_script=FIXTURE_WORKER)
+        await b.start()
+        try:
+            await b.call("emit_external_open", {"pid": 4321}, timeout=5.0)
+            deadline = asyncio.get_running_loop().time() + 3.0
+            stats: dict = {}
+            while asyncio.get_running_loop().time() < deadline:
+                stats = await b.call("stats", {}, timeout=5.0)
+                if stats.get("shows"):
+                    break
+                await asyncio.sleep(0.05)
+            assert stats.get("shows") == 1
+        finally:
+            await b.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_bridge_origin_pid_event_and_watchdog_active_only_while_inflight() -> None:
     async def scenario() -> None:
         b = OriginBridge(worker_script=FIXTURE_WORKER)

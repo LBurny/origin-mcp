@@ -32,7 +32,8 @@ def main() -> int:
 
     from .host_handlers import build_dispatcher
 
-    dispatch, cleanup, set_event_sender = build_dispatcher()
+    command_busy = threading.Event()
+    dispatch, cleanup, set_event_sender = build_dispatcher(busy_event=command_busy)
     set_event_sender(lambda msg: send(msg))
 
     try:
@@ -59,6 +60,7 @@ def main() -> int:
 
             cmd = str(req.get("cmd") or "")
             params = req.get("params") or {}
+            command_busy.set()
             try:
                 result = dispatch(cmd, params)
                 # Make sure non-finite floats are JSON-safe
@@ -78,6 +80,8 @@ def main() -> int:
                     send({"type": "resp", "id": rid, "ok": False, "error": {"name": type(exc).__name__, "message": msg[:1500], "hint": ""}})
                 except Exception:
                     break
+            finally:
+                command_busy.clear()
     finally:
         try:
             cleanup()

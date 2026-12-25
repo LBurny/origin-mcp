@@ -41,7 +41,7 @@ def register_session_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
             "查看 Origin 连接状态，或连接（attach 优先附加到已打开的 Origin，new 新建独立实例）、显示、隐藏、断开 Origin。\n"
             "注意：连接默认在首次调用绘图/数据/分析工具时按需自动完成；detach 仅释放 COM 连接，绝不关闭用户的 Origin 窗口或工程"
             "（隐藏模式下由本服务新建的隐藏实例会在 detach/服务退出时关闭，避免不可见进程残留）。\n"
-            "若服务以 --hidden 或 ORIGIN_MCP_VISIBLE=0 启动，首次自动连接会新建隐藏的独立 Origin 实例（静默绘图）。"
+            "若服务以 --hidden 或 ORIGIN_MCP_VISIBLE=0 启动，首次自动连接会新建隐藏的独立 Origin 实例（静默绘图）；此时若从外部双击打开 .opju（DDE 落到隐藏实例），会自动显示 Origin 窗口。"
         ),
         annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False),
     )

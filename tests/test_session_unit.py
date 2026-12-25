@@ -400,3 +400,35 @@ def test_list_windows_normalizes_singular_kind_values() -> None:
     for raw, expected in [("matrix", "matrix"), ("matrices", "matrix"), ("workbook", "workbook"), ("workbooks", "workbook"), ("graph", "graph"), ("unknown", "all")]:
         list_windows(FakeSession(), {"kind": raw})
         assert seen[-1] == expected, f"kind={raw!r} mapped to {seen[-1]!r}, expected {expected!r}"
+
+
+def test_detach_keeps_owned_hidden_origin_if_window_is_actually_visible(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An external .opju DDE open can reveal a hidden Origin before session state updates;
+    # detach/shutdown must then release COM instead of closing the now-visible Origin.
+    from origin_mcp import session as sess_mod
+
+    s = OriginSession(default_mode="new", default_visible=False)
+    s.owned = True
+    s._app = object()
+    s.origin_pid = 4321
+    closes: list[bool] = []
+    monkeypatch.setattr(sess_mod, "origin_pids", lambda: {4321})
+    monkeypatch.setattr(sess_mod, "origin_window_visible", lambda _pid: True)
+    monkeypatch.setattr(s, "close_owned", lambda confirm=False: closes.append(confirm) or {"closed_owned_origin": True})
+
+    class FakePO:
+        _app = None
+
+    monkeypatch.setattr(s, "_po", lambda: FakePO())
+    monkeypatch.setattr(s, "_emit_pid", lambda pid: None)
+    res = s.detach()
+    assert closes == []
+    assert res["origin_closed"] is False
+
+    # Still hidden -> detach auto-closes as before.
+    s._app = object()
+    s.owned = True
+    monkeypatch.setattr(sess_mod, "origin_window_visible", lambda _pid: False)
+    res2 = s.detach()
+    assert closes == [True]
+    assert res2["origin_closed"] is True

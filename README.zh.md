@@ -67,6 +67,8 @@ uv pip install -e .
 
 首次需要 Origin 时会创建独立的隐藏 Origin 实例，使用 mode new，即使配置了 attach 模式也会如此。绘图、拟合和导出工具照常工作并返回 PNG 预览。隐藏实例在服务退出时，或在仍处于隐藏状态时调用 detach 时自动关闭。需要查看图形时调用 `origin_session(action="show")`，再次隐藏调用 `origin_session(action="hide")`。需要保留工程请在退出前调用 `origin_project(action="save", file="...")`。
 
+Origin 注册了 `.opju` 文件的 DDE 服务，所以隐藏实例运行时双击工程文件，打开请求会交给这个隐藏实例。origin-mcp 会监视隐藏实例的窗口标题和模态对话框，外部打开导致它们变化时自动显示 Origin 窗口，让工程直接可见，而不是看起来没有反应。
+
 ## 工具
 
 服务器提供 18 个 MCP 工具：

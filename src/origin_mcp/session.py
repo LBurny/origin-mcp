@@ -7,8 +7,11 @@ long-lived COM page wrappers across commands.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
+import subprocess
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -16,8 +19,11 @@ from typing import Any
 
 from .errors import OriginMcpError
 from .formatting import page_slice
+from .hidden_guard import HiddenOriginGuard, origin_window_visible, snapshot_origin_windows
 from .parsers import column_letter, normalize_designation
 from .watchdog import origin_pids
+
+logger = logging.getLogger(__name__)
 
 # Verified against Origin 2027 official _OriginExt COLTYPE_DESIGN_* / COLTYPE_* constants:
 # COLTYPE_DESIGN_Y=0, NONE=1, YERR=2, X=3, L(Label)=4, Z=5, XERR=6, GROUP=7
@@ -60,6 +66,48 @@ def env_flag(name: str, default: bool = True) -> bool:
     return default
 
 
+def find_origin_executable() -> Path | None:
+    """Locate Origin64.exe without launching Origin or touching COM."""
+    import winreg  # noqa: PLC0415
+
+    candidates: list[Path] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\OriginLab") as root:
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(root, i)
+                except OSError:
+                    break
+                i += 1
+                if not sub.lower().startswith("origin "):
+                    continue
+                for hive_sub in (f"{sub}\\International", sub):
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"SOFTWARE\OriginLab\{hive_sub}") as k:
+                            for value_name in ("Executable Path", "Path"):
+                                try:
+                                    val, _ = winreg.QueryValueEx(k, value_name)
+                                except OSError:
+                                    continue
+                                if val and str(val).lower().endswith(("origin64.exe", ".exe")):
+                                    candidates.append(Path(str(val)))
+                                elif val:
+                                    candidates.append(Path(str(val)) / "Origin64.exe")
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    candidates.extend(sorted(Path(r"C:\Program Files\OriginLab").glob("Origin*/Origin64.exe"), reverse=True))
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def col_letter(index0: int) -> str:
     return column_letter(index0)
 
@@ -93,6 +141,9 @@ class OriginSession:
         self._app: Any = None
         self._last_visible = bool(default_visible)
         self._on_pid_change = on_pid_change
+        self._dde_shield_pid: int | None = None
+        self._dde_shield_initial_title: str = ""
+        self._dde_shield_guard: HiddenOriginGuard | None = None
 
     # Lazy import helpers so importing this module never touches COM
     def _op(self):
@@ -210,6 +261,220 @@ class OriginSession:
             hint="请检查是否有 Origin 启动许可/首次运行弹窗未确认；可先手动启动一次 OriginPro 完成初始化，再试 mode='attach'",
         )
 
+    @staticmethod
+    def _close_spawned_origin_window(pid: int) -> None:
+        """Best-effort graceful close of an unmodified Origin instance we just launched."""
+        try:
+            import ctypes  # noqa: PLC0415
+
+            snap = snapshot_origin_windows(pid)
+            if snap.main_hwnd:
+                ctypes.windll.user32.PostMessageW(int(snap.main_hwnd), 0x0010, 0, 0)  # WM_CLOSE
+        except Exception:
+            pass
+
+    def _launch_normal_origin_and_attach(self, OriginExt: Any) -> tuple[Any, int]:
+        """Launch Origin64.exe without `-Embedding` and attach COM to that exact process.
+
+        COM activation (`OriginExt.Application()` / ApplicationSI when none running) starts
+        Origin with `-Embedding`; such embedded instances consume the shell's `.opju` DDE
+        open requests and silently ignore them, so double-clicking a project appears to do
+        nothing. A normally launched Origin responds to DDE opens correctly.
+        """
+        exe = find_origin_executable()
+        if exe is None:
+            raise OriginMcpError(
+                "找不到 Origin64.exe，无法启动独立 Origin 实例",
+                hint="确认 OriginPro 已安装且注册表包含 Executable Path；也可手动启动 Origin 后用 attach 模式",
+            )
+        try:
+            proc = subprocess.Popen(
+                [str(exe)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise OriginMcpError(
+                f"启动 Origin 失败: {exc}",
+                hint="确认 OriginPro 可正常运行；首次启动可能需要确认许可弹窗",
+            ) from exc
+        pid = int(proc.pid)
+        deadline = time.time() + 60.0
+        try:
+            ready = False
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    raise OriginMcpError(
+                        f"Origin 启动后提前退出（exit code={proc.returncode}）",
+                        hint="可先手动启动一次 OriginPro 完成初始化/许可确认",
+                    )
+                snap = snapshot_origin_windows(pid)
+                if snap.main_found and " - " in snap.main_title:
+                    ready = True
+                    break
+                time.sleep(0.25)
+            if not ready:
+                raise OriginMcpError("Origin 启动超时（60s 内主窗口未就绪）", hint="请检查 Origin 是否弹出许可/恢复提示")
+            app = None
+            last_err: Exception | str | None = None
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    raise OriginMcpError(f"Origin 启动后提前退出（exit code={proc.returncode}）")
+                try:
+                    candidate = OriginExt.ApplicationSI()
+                except Exception as exc:  # noqa: BLE001
+                    last_err = exc
+                    time.sleep(0.3)
+                    continue
+                exact = None
+                for _ in range(25):
+                    exact = self._exact_pid_via_lt_python(candidate)
+                    if exact is not None:
+                        break
+                    time.sleep(0.2)
+                if exact is None:
+                    # Fallback if the embedded-Python PID probe is unavailable: no Origin was
+                    # running before and only our new process is present.
+                    if origin_pids() == {pid}:
+                        exact = pid
+                if exact == pid:
+                    app = candidate
+                    break
+                try:
+                    candidate.Exit(True)
+                except Exception:
+                    pass
+                last_err = f"附加到其他 Origin 实例（PID {exact}）"
+                time.sleep(0.3)
+            if app is None:
+                raise OriginMcpError(
+                    f"无法附加到新启动的 Origin 实例（PID {pid}）: {last_err}",
+                    hint="请关闭多余 Origin 实例后重试",
+                )
+            return app, pid
+        except Exception:
+            self._close_spawned_origin_window(pid)
+            raise
+        finally:
+            try:
+                proc.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _show_origin_window(pid: int) -> None:
+        try:
+            import ctypes  # noqa: PLC0415
+
+            snap = snapshot_origin_windows(pid)
+            if snap.main_hwnd:
+                hwnd = int(snap.main_hwnd)
+                user32 = ctypes.windll.user32
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+
+    def _spawn_hidden_dde_shield(self) -> None:
+        """Start a normally-launched hidden Origin after a COM `-Embedding` instance.
+
+        Embedded COM instances silently swallow shell `.opju` DDE opens. A normally launched
+        Origin started afterwards becomes the DDE target and reveals projects opened from
+        Explorer. It is started with SW_HIDE so no window flashes, and a small guard reveals
+        it only when an external project open changes its title.
+        """
+        exe = find_origin_executable()
+        if exe is None:
+            logger.warning("Cannot start DDE companion Origin: Origin64.exe not found")
+            return
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = 0  # SW_HIDE: no startup flash in silent/existing sessions
+        try:
+            proc = subprocess.Popen(
+                [str(exe)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                startupinfo=startupinfo,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Cannot start DDE companion Origin: %s", exc)
+            return
+        pid = int(proc.pid)
+        initial_title = ""
+        deadline = time.time() + 30.0
+        try:
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    logger.warning("DDE companion Origin exited early (code=%s)", proc.returncode)
+                    return
+                snap = snapshot_origin_windows(pid)
+                if snap.main_found and " - " in snap.main_title:
+                    initial_title = snap.main_title
+                    break
+                time.sleep(0.25)
+            else:
+                self._close_spawned_origin_window(pid)
+                logger.warning("DDE companion Origin did not become ready in time")
+                return
+        finally:
+            try:
+                proc.close()
+            except Exception:
+                pass
+        self._dde_shield_pid = pid
+        self._dde_shield_initial_title = initial_title
+        guard = HiddenOriginGuard(
+            pid_getter=lambda: self._dde_shield_pid,
+            active_getter=lambda p=pid: bool(
+                self._dde_shield_pid == p and p in origin_pids() and not origin_window_visible(p)
+            ),
+            busy_event=threading.Event(),
+            on_external_open=lambda _info, p=pid: self._show_origin_window(p),
+            interval=0.3,
+        )
+        self._dde_shield_guard = guard
+        guard.start()
+
+    def _cleanup_dde_shield(self) -> None:
+        guard = getattr(self, "_dde_shield_guard", None)
+        if guard is not None:
+            guard.stop()
+            if guard.is_alive():
+                guard.join(timeout=1.5)
+            self._dde_shield_guard = None
+        pid = getattr(self, "_dde_shield_pid", None)
+        initial_title = getattr(self, "_dde_shield_initial_title", "")
+        self._dde_shield_pid = None
+        self._dde_shield_initial_title = ""
+        if not pid or pid not in origin_pids():
+            return
+        snap = snapshot_origin_windows(pid)
+        if not snap.main_hwnd:
+            return
+        if origin_window_visible(pid):
+            # A project was opened here by the user; leave this Origin running.
+            logger.info("Leaving visible companion Origin PID %s running", pid)
+            return
+        if snap.main_title != initial_title and "UNTITLED" not in snap.main_title.upper():
+            # Project loaded while still hidden: reveal it rather than discarding work.
+            self._show_origin_window(pid)
+            logger.info("Showing companion Origin PID %s with an opened project", pid)
+            return
+        try:
+            import ctypes  # noqa: PLC0415
+
+            ctypes.windll.user32.PostMessageW(int(snap.main_hwnd), 0x0010, 0, 0)  # WM_CLOSE
+        except Exception:
+            return
+        deadline = time.time() + 2.0
+        while time.time() < deadline and pid in origin_pids():
+            time.sleep(0.1)
+
     def connect(self, mode: str | None = None, visible: bool | None = None) -> dict[str, Any]:
         target_mode = mode or self.mode
         if target_mode not in ("attach", "new"):
@@ -238,11 +503,26 @@ class OriginSession:
         import OriginExt  # noqa: PLC0415
 
         before = origin_pids()
+        launched_normal = False
+        used_com_embedding = False
+        launched_pid: int | None = None
         try:
-            if target_mode == "attach":
+            if target_mode == "attach" and before:
                 app = OriginExt.ApplicationSI()
+            elif target_mode == "attach" or not before:
+                # No Origin is running (or we need a dedicated new one while none exists):
+                # launch Origin64.exe normally instead of letting COM activation start it with
+                # `-Embedding`. Embedded instances swallow shell .opju DDE opens (double-click)
+                # while running, so a normally-launched instance keeps double-click working.
+                app, launched_pid = self._launch_normal_origin_and_attach(OriginExt)
+                launched_normal = True
             else:
+                # mode='new' while another Origin is already running: COM activation is the only
+                # way to create a dedicated instance that does not attach to the user's Origin.
                 app = OriginExt.Application()
+                used_com_embedding = True
+        except OriginMcpError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise OriginMcpError(
                 f"创建 Origin COM 对象失败: {exc}",
@@ -253,7 +533,7 @@ class OriginSession:
             self._wait_ready(app)
         except Exception:
             try:
-                app.Exit(False if target_mode == "new" else True)
+                app.Exit(False if (target_mode == "new" or launched_normal) else True)
             except Exception:
                 pass
             raise
@@ -261,6 +541,18 @@ class OriginSession:
         after = origin_pids()
         new_pids = sorted(after - before)
         exact_pid = self._exact_pid_via_lt_python(app)
+        if launched_normal and launched_pid is not None:
+            if exact_pid is not None and exact_pid != launched_pid:
+                try:
+                    app.Exit(True)
+                except Exception:
+                    pass
+                raise OriginMcpError(
+                    f"附加到意外的 Origin 实例（PID {exact_pid}，期望 {launched_pid}）",
+                    hint="已有其他 Origin 实例干扰单实例附加；请关闭多余 Origin 后重试",
+                )
+            if exact_pid is None and launched_pid in new_pids:
+                exact_pid = launched_pid
         pid = exact_pid if exact_pid is not None else self._pick_origin_pid(after, new_pids)
 
         from originpro.config import po  # noqa: PLC0415
@@ -268,13 +560,18 @@ class OriginSession:
         po._app = app
         self._app = app
         self.mode = target_mode
-        self.owned = target_mode == "new"
+        self.owned = (target_mode == "new") or launched_normal
         self._emit_pid(pid)
 
         try:
             self._apply_visible(vis)
         except Exception:
             pass
+
+        if used_com_embedding:
+            # COM `-Embedding` swallows shell DDE opens; launch a normal companion Origin
+            # afterwards so double-clicking .opju still reveals the project.
+            self._spawn_hidden_dde_shield()
 
         return self.status()
 
@@ -361,10 +658,26 @@ class OriginSession:
             return True
         return False
 
+    def _owned_window_actually_hidden(self) -> bool:
+        """True if our owned Origin process has no visible main window.
+
+        Protects against closing an Origin whose window was revealed by an external `.opju`
+        DDE open before session visibility state caught up.
+        """
+        pid = self.origin_pid
+        if not pid:
+            return True
+        try:
+            if pid not in origin_pids():
+                return True
+            return not origin_window_visible(pid)
+        except Exception:
+            return True
+
     def detach(self) -> dict[str, Any]:
         # An owned hidden instance has no visible window the user could inspect or close;
         # detaching it would only leak an invisible Origin process, so close it cleanly.
-        if self.owned and not self._last_visible and self._app is not None:
+        if self.owned and not self._last_visible and self._app is not None and self._owned_window_actually_hidden():
             try:
                 self.close_owned(confirm=True)
                 return {
@@ -382,6 +695,7 @@ class OriginSession:
         except Exception:
             pass
         self._app = None
+        self._cleanup_dde_shield()
         self._emit_pid(None)
         return {"connected": False, "origin_closed": False, "message": "已断开与 Origin 的连接；Origin 窗口和其中的图保持原样。"}
 
@@ -410,6 +724,8 @@ class OriginSession:
             app.Exit(False)
         except Exception:
             pass
+        finally:
+            self._cleanup_dde_shield()
         self._emit_pid(None)
         time.sleep(1.0)
         return {"connected": False, "closed_owned_origin": True}
@@ -421,7 +737,8 @@ class OriginSession:
         user's Origin). An owned hidden instance (silent mode) has no visible window for the
         user to inspect or close, so close it cleanly to avoid leaving an invisible orphan.
         """
-        if self.owned and not self._last_visible and self._app is not None:
+        self._cleanup_dde_shield()
+        if self.owned and not self._last_visible and self._app is not None and self._owned_window_actually_hidden():
             try:
                 self.close_owned(confirm=True)
                 return

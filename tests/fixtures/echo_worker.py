@@ -15,6 +15,7 @@ def main() -> None:
     fd_out = sys.stdout.fileno()
     sys.stdout = sys.stderr  # redirect any print away from protocol pipe
     counter = 0
+    shows = 0
     while True:
         msg = read_frame(stdin)
         if msg is None:
@@ -34,6 +35,15 @@ def main() -> None:
                 my_order = counter
                 time.sleep(params.get("sec", 0.2))
                 res = {"order": my_order, "worker_pid": os.getpid(), "val": params.get("val")}
+            elif cmd == "emit_external_open":
+                write_frame(fd_out, {"type": "event", "name": "hidden_external_open", "pid": params.get("pid", 4321), "reason": "main_title_changed"})
+                res = {"emitted": True}
+            elif cmd == "session.action":
+                if params.get("action") == "show":
+                    shows += 1
+                res = {"visible": params.get("action") == "show", "action": params.get("action")}
+            elif cmd == "stats":
+                res = {"shows": shows}
             elif cmd == "echo":
                 res = {"echo": params, "worker_pid": os.getpid()}
             elif cmd == "noisy":
