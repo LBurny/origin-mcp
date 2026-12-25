@@ -2,7 +2,7 @@
 
 一个基于 Model Context Protocol (MCP) 的服务器，通过官方 originpro 包与 COM 驱动 OriginPro，从 MCP 客户端创建原生可编辑的 Origin 工作表、矩阵、图和拟合曲线。
 
-语言：简体中文。[English](README.md)
+语言：简体中文，[English](README.md)
 
 在对话中完成科研绘图与分析。直接创建可交互的 Origin 图，调整样式，拟合或平滑数据，导出出版格式，并保存工程。
 

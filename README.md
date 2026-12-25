@@ -2,7 +2,7 @@
 
 A Model Context Protocol (MCP) server that drives OriginPro through the official originpro package and COM. It creates native, editable Origin worksheets, matrices, graphs, and fit curves from an MCP client.
 
-Language: English. [简体中文](README.zh.md)
+Language: English, [简体中文](README.zh.md)
 
 Plot and analyze in context. Create live Origin graphs, style them, fit or smooth data, export publication formats, and save projects directly from your MCP client.
 
