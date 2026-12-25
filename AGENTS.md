@@ -148,5 +148,5 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
   `is_error=True` semantics intact.
 - When changing plotting/layout/styling/preview code, run the full integration suite and visually
   inspect updated PNGs in `build/integration_report/pngs/` (and `build/workflow_outputs/Graph*.png`
-  after `workflow_scenarios.py`). Read `README.md` (Chinese) architecture/safety sections before
-  modifying `session.py`, `bridge.py`, or `watchdog.py`.
+  after `workflow_scenarios.py`). Read `README.md` or `README.zh.md` architecture/safety sections
+  before modifying `session.py`, `bridge.py`, or `watchdog.py`.
