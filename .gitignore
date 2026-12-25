@@ -12,6 +12,9 @@ evals/output/
 # Local MCP client configuration (machine-specific absolute paths)
 .mcp.json
 
+# Local planning docs (not published to GitHub)
+docs/superpowers/
+
 # Editor / OS artifacts
 .idea/
 .vscode/

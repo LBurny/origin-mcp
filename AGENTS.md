@@ -36,7 +36,6 @@ Transports: MCP `stdio` (default) and optional loopback `streamable-http`.
   `evals/output/` (gitignored; `openai`/`anthropic` SDKs are optional, not in `pyproject.toml`).
 - `examples/` — client config snippets (Claude Desktop, Cursor, VS Code, streamable HTTP).
 - `scripts/` — ad-hoc Origin API/X-Function probe scripts; not shipped runtime code.
-- `docs/superpowers/plans/2026-12-24-origin-mcp.md` — original design plan.
 - `build/`, `.venv/`, caches — generated/ignored; integration PNGs go to
   `build/integration_report/pngs/`, workflow outputs to `build/workflow_outputs/`.
 
