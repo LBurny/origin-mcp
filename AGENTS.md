@@ -126,7 +126,11 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
 - **Origin launch path (important)**: when no Origin is running, `OriginSession.connect` launches
   `Origin64.exe` normally (`find_origin_executable()` -> `_launch_normal_origin_and_attach()`) and
   attaches via `ApplicationSI()`, verifying the exact PID. In hidden mode it launches with `SW_HIDE`
-  so there is no visible startup flash. Do not revert to pure COM activation
+  and temporarily sets Origin's `HKCU\SOFTWARE\OriginLab\Origin <ver>\NoSplash=1` registry value
+  (`_begin_no_splash` / `_end_no_splash`, restored once the main window is ready): `SW_HIDE` alone
+  still makes Origin display its startup splash dialog on the desktop, while `NoSplash=1` suppresses
+  it. `ForegroundRestoreGuard` (`hidden_guard.py`) also restores the user's previous foreground window
+  if the hidden Origin steals focus during startup. Do not revert to pure COM activation
   (`OriginExt.Application()`/`ApplicationSI()` when none running): it starts `-Embedding`, which
   silently swallows shell `.opju` DDE double-click opens. When `mode='new'` is requested while another
   Origin is already running, the dedicated MCP instance is still COM-activated, then

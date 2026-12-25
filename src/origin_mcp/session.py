@@ -19,7 +19,13 @@ from typing import Any
 
 from .errors import OriginMcpError
 from .formatting import page_slice
-from .hidden_guard import HiddenOriginGuard, origin_window_visible, snapshot_origin_windows
+from .hidden_guard import (
+    ForegroundRestoreGuard,
+    HiddenOriginGuard,
+    foreground_window,
+    origin_window_visible,
+    snapshot_origin_windows,
+)
 from .parsers import column_letter, normalize_designation
 from .watchdog import origin_pids
 
@@ -106,6 +112,93 @@ def find_origin_executable() -> Path | None:
         except OSError:
             continue
     return None
+
+
+def _origin_version_registry_key(exe: Path | None) -> str | None:
+    """Return the HKCU\\SOFTWARE\\OriginLab\\Origin <ver> subkey for `exe`."""
+    import winreg  # noqa: PLC0415
+
+    exe_dir = ""
+    if exe is not None:
+        try:
+            exe_dir = str(Path(exe).parent).rstrip("\\/").casefold()
+        except Exception:
+            exe_dir = ""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\OriginLab") as root:
+            fallback: str | None = None
+            i = 0
+            while True:
+                try:
+                    sub = winreg.EnumKey(root, i)
+                except OSError:
+                    break
+                i += 1
+                if not sub.lower().startswith("origin "):
+                    continue
+                if fallback is None:
+                    fallback = sub
+                for hive_sub in (f"{sub}\\International", sub):
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"SOFTWARE\OriginLab\{hive_sub}") as k:
+                            val, _ = winreg.QueryValueEx(k, "Executable Path")
+                    except OSError:
+                        continue
+                    path_str = str(val or "").rstrip("\\/").casefold()
+                    if path_str and exe_dir and (
+                        path_str == exe_dir or exe_dir.startswith(path_str + "\\") or path_str.startswith(exe_dir + "\\")
+                    ):
+                        return sub
+            return fallback
+    except OSError:
+        return None
+
+
+def _begin_no_splash(exe: Path | None) -> tuple[str, str, Any, int] | None:
+    """Temporarily set Origin's NoSplash registry value; return state to restore later.
+
+    Normal Origin64.exe launches briefly show a splash dialog on the desktop even with
+    STARTUPINFO wShowWindow=SW_HIDE. Origin suppresses it when
+    HKCU\\SOFTWARE\\OriginLab\\Origin <ver>\\NoSplash=1; enable that only for our hidden
+    launch and restore the previous value once startup finishes.
+    """
+    import winreg  # noqa: PLC0415
+
+    version_key = _origin_version_registry_key(exe)
+    if not version_key:
+        return None
+    base = rf"SOFTWARE\OriginLab\{version_key}"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base) as k:
+            try:
+                old, old_type = winreg.QueryValueEx(k, "NoSplash")
+                state: tuple[str, str, Any, int] = ("restore", base, old, old_type)
+            except FileNotFoundError:
+                state = ("delete", base, None, None)
+        if state[0] == "restore" and state[2] == 1 and state[3] == winreg.REG_DWORD:
+            return ("noop", base, 1, winreg.REG_DWORD)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base) as k:
+            winreg.SetValueEx(k, "NoSplash", 0, winreg.REG_DWORD, 1)
+        return state
+    except OSError as exc:
+        logger.debug("Cannot disable Origin splash via registry: %s", exc)
+        return None
+
+
+def _end_no_splash(state: tuple[str, str, Any, int] | None) -> None:
+    if not state or state[0] == "noop":
+        return
+    import winreg  # noqa: PLC0415
+
+    kind, base, old, old_type = state
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0, winreg.KEY_SET_VALUE) as k:
+            if kind == "restore":
+                winreg.SetValueEx(k, "NoSplash", 0, old_type, old)
+            elif kind == "delete":
+                winreg.DeleteValue(k, "NoSplash")
+    except OSError as exc:
+        logger.debug("Cannot restore Origin NoSplash setting: %s", exc)
 
 
 def col_letter(index0: int) -> str:
@@ -288,11 +381,16 @@ class OriginSession:
                 hint="确认 OriginPro 已安装且注册表包含 Executable Path；也可手动启动 Origin 后用 attach 模式",
             )
         startupinfo = None
+        splash_state = None
+        previous_fg = 0
         if hidden:
             # Avoid a visible window flash when silent mode launches Origin from scratch.
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startupinfo.wShowWindow = 0  # SW_HIDE
+            # SW_HIDE does not suppress Origin's startup splash dialog; NoSplash=1 does.
+            splash_state = _begin_no_splash(exe)
+            previous_fg = foreground_window()
         try:
             proc = subprocess.Popen(
                 [str(exe)],
@@ -303,11 +401,19 @@ class OriginSession:
                 startupinfo=startupinfo,
             )
         except Exception as exc:  # noqa: BLE001
+            _end_no_splash(splash_state)
             raise OriginMcpError(
                 f"启动 Origin 失败: {exc}",
                 hint="确认 OriginPro 可正常运行；首次启动可能需要确认许可弹窗",
             ) from exc
         pid = int(proc.pid)
+        fg_guard = (
+            ForegroundRestoreGuard(pid_getter=lambda: pid, previous_hwnd=previous_fg)
+            if hidden and previous_fg
+            else None
+        )
+        if fg_guard is not None:
+            fg_guard.start()
         deadline = time.time() + 60.0
         try:
             ready = False
@@ -320,6 +426,8 @@ class OriginSession:
                 snap = snapshot_origin_windows(pid)
                 if snap.main_found and " - " in snap.main_title:
                     ready = True
+                    _end_no_splash(splash_state)
+                    splash_state = None
                     break
                 time.sleep(0.25)
             if not ready:
@@ -365,6 +473,11 @@ class OriginSession:
             self._close_spawned_origin_window(pid)
             raise
         finally:
+            if fg_guard is not None:
+                fg_guard.stop()
+                if fg_guard.is_alive():
+                    fg_guard.join(timeout=1.0)
+            _end_no_splash(splash_state)
             try:
                 proc.close()
             except Exception:
@@ -399,6 +512,8 @@ class OriginSession:
         startupinfo = subprocess.STARTUPINFO()
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startupinfo.wShowWindow = 0  # SW_HIDE: no startup flash in silent/existing sessions
+        splash_state = _begin_no_splash(exe)
+        previous_fg = foreground_window()
         try:
             proc = subprocess.Popen(
                 [str(exe)],
@@ -409,9 +524,17 @@ class OriginSession:
                 startupinfo=startupinfo,
             )
         except Exception as exc:  # noqa: BLE001
+            _end_no_splash(splash_state)
             logger.warning("Cannot start DDE companion Origin: %s", exc)
             return
         pid = int(proc.pid)
+        fg_guard = (
+            ForegroundRestoreGuard(pid_getter=lambda: pid, previous_hwnd=previous_fg)
+            if previous_fg
+            else None
+        )
+        if fg_guard is not None:
+            fg_guard.start()
         initial_title = ""
         deadline = time.time() + 30.0
         try:
@@ -422,6 +545,8 @@ class OriginSession:
                 snap = snapshot_origin_windows(pid)
                 if snap.main_found and " - " in snap.main_title:
                     initial_title = snap.main_title
+                    _end_no_splash(splash_state)
+                    splash_state = None
                     break
                 time.sleep(0.25)
             else:
@@ -429,6 +554,11 @@ class OriginSession:
                 logger.warning("DDE companion Origin did not become ready in time")
                 return
         finally:
+            if fg_guard is not None:
+                fg_guard.stop()
+                if fg_guard.is_alive():
+                    fg_guard.join(timeout=1.0)
+            _end_no_splash(splash_state)
             try:
                 proc.close()
             except Exception:

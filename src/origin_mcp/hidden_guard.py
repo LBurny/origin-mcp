@@ -98,6 +98,72 @@ def origin_window_visible(pid: int) -> bool:
         return False
 
 
+def foreground_window() -> int:
+    """Return the current foreground window handle (0 when unavailable)."""
+    if os.name != "nt":
+        return 0
+    try:
+        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def restore_foreground_window(previous_hwnd: int, owner_pid: int) -> bool:
+    """Return focus to `previous_hwnd` if hidden Origin `owner_pid` currently holds it."""
+    if os.name != "nt" or not previous_hwnd or not owner_pid:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        current = int(user32.GetForegroundWindow() or 0)
+        if not current:
+            return False
+        current_pid = ctypes.c_ulong(0)
+        user32.GetWindowThreadProcessId(current, ctypes.byref(current_pid))
+        if int(current_pid.value) != int(owner_pid):
+            return False
+        if not user32.IsWindow(int(previous_hwnd)):
+            return False
+        user32.SetForegroundWindow(int(previous_hwnd))
+        return True
+    except Exception:
+        return False
+
+
+class ForegroundRestoreGuard(threading.Thread):
+    """Undo focus stealing while a hidden Origin starts up.
+
+    Origin's normally launched instance activates its hidden main frame during startup,
+    taking foreground from the user's active window. Watch briefly and restore the
+    previous foreground window whenever the launched hidden Origin holds focus.
+    """
+
+    def __init__(
+        self,
+        *,
+        pid_getter: Callable[[], int | None],
+        previous_hwnd: int,
+        interval: float = 0.02,
+    ) -> None:
+        super().__init__(name="origin-foreground-guard", daemon=True)
+        self._pid_getter = pid_getter
+        self._previous_hwnd = int(previous_hwnd or 0)
+        self._interval = interval
+        self._stop_event = threading.Event()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def run(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                pid = self._pid_getter()
+                if pid and self._previous_hwnd:
+                    restore_foreground_window(self._previous_hwnd, int(pid))
+            except Exception:
+                pass
+            self._stop_event.wait(self._interval)
+
+
 class HiddenOriginGuard(threading.Thread):
     """Background watcher for a hidden owned Origin instance.
 
