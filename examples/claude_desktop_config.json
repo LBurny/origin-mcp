@@ -2,7 +2,7 @@
   "mcpServers": {
     "origin-mcp": {
       "command": "C:\\path\\to\\origin-mcp\\.venv\\Scripts\\origin-mcp.exe",
-      "args": ["--transport", "stdio", "--mode", "attach"]
+      "args": ["--transport", "stdio"]
     }
   }
 }

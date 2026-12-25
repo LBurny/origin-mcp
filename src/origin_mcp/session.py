@@ -133,7 +133,7 @@ class OriginSession:
         self,
         default_mode: str = "attach",
         on_pid_change: Callable[[int | None], None] | None = None,
-        default_visible: bool = True,
+        default_visible: bool = False,
     ) -> None:
         self.mode = default_mode if default_mode in ("attach", "new") else "attach"
         self.owned = False
@@ -273,7 +273,7 @@ class OriginSession:
         except Exception:
             pass
 
-    def _launch_normal_origin_and_attach(self, OriginExt: Any) -> tuple[Any, int]:
+    def _launch_normal_origin_and_attach(self, OriginExt: Any, *, hidden: bool = False) -> tuple[Any, int]:
         """Launch Origin64.exe without `-Embedding` and attach COM to that exact process.
 
         COM activation (`OriginExt.Application()` / ApplicationSI when none running) starts
@@ -287,6 +287,12 @@ class OriginSession:
                 "找不到 Origin64.exe，无法启动独立 Origin 实例",
                 hint="确认 OriginPro 已安装且注册表包含 Executable Path；也可手动启动 Origin 后用 attach 模式",
             )
+        startupinfo = None
+        if hidden:
+            # Avoid a visible window flash when silent mode launches Origin from scratch.
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = 0  # SW_HIDE
         try:
             proc = subprocess.Popen(
                 [str(exe)],
@@ -294,6 +300,7 @@ class OriginSession:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
+                startupinfo=startupinfo,
             )
         except Exception as exc:  # noqa: BLE001
             raise OriginMcpError(
@@ -514,7 +521,7 @@ class OriginSession:
                 # launch Origin64.exe normally instead of letting COM activation start it with
                 # `-Embedding`. Embedded instances swallow shell .opju DDE opens (double-click)
                 # while running, so a normally-launched instance keeps double-click working.
-                app, launched_pid = self._launch_normal_origin_and_attach(OriginExt)
+                app, launched_pid = self._launch_normal_origin_and_attach(OriginExt, hidden=not vis)
                 launched_normal = True
             else:
                 # mode='new' while another Origin is already running: COM activation is the only

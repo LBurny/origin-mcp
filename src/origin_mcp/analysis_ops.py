@@ -270,6 +270,13 @@ def _make_fit_graph(session: OriginSession, wks: Any, x_c0: int, y_c0: int, curv
     except Exception:
         pass
     gl.rescale()
+    if not target_graph:
+        try:
+            from .styling import apply_default_graph_style
+
+            apply_default_graph_style(session, gp)
+        except Exception:
+            pass
     info = session._inspect_graph(gp, None, max_items=10)
     return {"graph_name": gp.name, "n_layers": info["n_layers"], "data_range": data_range, "fit_curve_range": fit_range}
 
@@ -800,6 +807,12 @@ def run_smooth(session: OriginSession, params: dict[str, Any]) -> dict[str, Any]
         else:
             gl.add_plot(f"{sr}!({cx1},{first_y + 1})", type="l")
         gl.rescale()
+        try:
+            from .styling import apply_default_graph_style
+
+            apply_default_graph_style(session, gp)
+        except Exception:
+            pass
         out["graph_name"] = gp.name
         if params.get("preview", True):
             from .session_ops import render_graph_preview

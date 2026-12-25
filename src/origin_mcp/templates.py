@@ -295,7 +295,8 @@ CHEATSHEET_MD = r"""# Origin 绘图速查（origin_mcp）
 2. 画初始图 -> `origin_plot(plot_type="scatter", sheet_ref=..., x="A", y="B", ...)`：
    - 传 `plot_type="list"` 查看全部 57 种内置图型及各自 `requires` 角色（纯本地查询，不启动 Origin）。
    - 默认返回 Origin 图短名 `graph_name` 和 PNG 预览图片（AI 可直接看图检查效果）。
-   - 图出现在可见 Origin 窗口中（默认 `attach` 模式：优先附加已打开的 Origin，没有则启动新 Origin）。
+   - 默认静默绘图：首次绘图会新建隐藏的独立 Origin 实例，不弹出窗口，只返回 PNG 预览；需要查看/交互时调用 `origin_session(action="show")` 显示窗口，`action="hide"` 再次隐藏。
+   - 默认图样式：坐标轴刻度朝内，英文 Times New Roman、中文宋体（中英混排自动处理）；可用 `origin_format` 覆盖。
 3. 迭代微调（用户在 Origin 里也能同步手动改）：
    - `origin_inspect(target="graph", name="Graph1", preview=True)` 查看图层、曲线数量、坐标轴范围。
    - `origin_format(graph_name=..., preset="nature", axes={...}, plots={...}, legend={...})` 改样式/预设。
@@ -333,6 +334,7 @@ CHEATSHEET_MD = r"""# Origin 绘图速查（origin_mcp）
 - 下标：`\-(` 内容下标文本 `)`。例：`C\-(60)` 显示为 C₆₀，`E\-(f)` 显示为 E_f。
 - 组合示例：`Wave number (cm\+(-1))`、`E\-(f)`、`\g(a)\+(2)`。
 - 粗体：`\b(text)`；斜体：`\i(text)`；指定字体：`\f:Arial(text)`；字面反斜杠：`\\`。
+- 默认字体：英文 Times New Roman、中文宋体；中文字符会自动包成 `\f:宋体(中文)`，也可手动指定。
 
 ## 5. 常用调用示例
 ```json

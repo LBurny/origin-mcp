@@ -23,10 +23,14 @@ optional loopback `streamable-http`.
   - Origin COM host child ONLY: `host_worker.py` (entrypoint), `host_handlers.py`
     (lazy command dispatcher + `session.*` / `labtalk.exec`), and domain ops:
     `session.py`, `session_ops.py`, `data_ops.py`, `plotting.py`, `styling.py`,
-    `analysis_ops.py`, `io_ops.py`, `lt_utils.py`, `parsers.py`.
+    `analysis_ops.py`, `io_ops.py`, `lt_utils.py`, `parsers.py`; `hidden_guard.py`
+    (`HiddenOriginGuard`, `snapshot_origin_windows`, `origin_window_visible`) watches hidden
+    Origin windows via Win32 ctypes (no COM).
 - `tests/` — unit/protocol tests by default; real-Origin tests marked `integration`.
 - `evals/` — `prepare_eval_fixture.py`, `evaluation.xml` (10 read-only QA pairs),
-  `run_evals.py` (supports `--verify`), `workflow_scenarios.py`.
+  `fixture_manifest.json`, `fixtures/origin_mcp_eval_fixture.opju`, `run_evals.py` (supports
+  `--verify`), `workflow_scenarios.py`.
+- `examples/` — client config snippets (Claude Desktop, Cursor, VS Code, streamable HTTP).
 - `scripts/` — ad-hoc Origin API/X-Function probe scripts; not shipped runtime code.
 - `docs/superpowers/plans/2026-12-24-origin-mcp.md` — original design plan.
 - `build/`, `.venv/`, caches — generated/ignored; integration PNGs go to
@@ -38,8 +42,9 @@ optional loopback `streamable-http`.
 uv sync && uv pip install -e .                  # setup editable package (creates .venv/Scripts/origin-mcp.exe)
 
 uv run pytest -q                               # unit + protocol tests (default addopts excludes integration)
+.venv/Scripts/python.exe -m pytest -q          # same, avoids uv rebuild/reinstall while origin-mcp.exe is running
 
-# Full real-Origin integration suite (all 9 tests, ~2 min; starts and closes a dedicated Origin):
+# Full real-Origin integration suite (all 10 tests, ~2 min; starts and closes a dedicated Origin):
 ORIGIN_MCP_RUN_INTEGRATION=1 .venv/Scripts/python.exe -m pytest -m integration -o addopts= -v --tb=short -p no:cacheprovider
 
 # Core 7 integration tests only:
@@ -51,14 +56,15 @@ uv run python evals/run_evals.py --verify       # expect 10/10 passed
 uv run python evals/workflow_scenarios.py       # expect 4/4 scenarios OK
 
 # Run server manually:
-.venv/Scripts/origin-mcp.exe --transport stdio --mode attach
-.venv/Scripts/origin-mcp.exe --transport stdio --hidden   # silent background mode (hidden dedicated Origin)
+.venv/Scripts/origin-mcp.exe --transport stdio            # default hidden background Origin
+.venv/Scripts/origin-mcp.exe --transport stdio --visible  # show Origin window (attach by default)
 .venv/Scripts/origin-mcp.exe --transport streamable-http --host 127.0.0.1 --port 8765
 ```
 
 No ruff/lint config is committed; if ruff is available, check for undefined names with
 `ruff check --select F821,F823 src/origin_mcp evals tests`. Python is pinned to 3.12 (`pyproject.toml`,
-`.python-version`).
+`.python-version`). If a local MCP server is running from `.venv`, `uv run` may fail trying to replace
+`.venv/Scripts/origin-mcp.exe` (`os error 32`); use `.venv/Scripts/python.exe` directly instead.
 
 ## Architecture Boundaries / Rules
 
@@ -76,14 +82,31 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
 - **Session resolution**: `OriginSession` lives only in the host child and re-resolves
   worksheets/graphs/layers/plots by name on each call; never cache long-lived COM page/plot
   wrappers across commands.
-- **Silent/hidden mode**: `--hidden` or `ORIGIN_MCP_VISIBLE=0` sets `OriginSession(default_visible=False)`
-  and always forces `mode='new'` (a dedicated hidden instance) so it never attaches to or hides the
-  user's open Origin. `OriginSession.connect(visible=False)` must call `_apply_visible(False)` even when
+- **Silent/hidden mode (default)**: hidden mode is the default (`env_flag("ORIGIN_MCP_VISIBLE", False)`,
+  `OriginSession(default_visible=False)`, `resolve_connection_defaults`); `--hidden`/`ORIGIN_MCP_VISIBLE=0`
+  also force it and `--visible`/`ORIGIN_MCP_VISIBLE=1` opt into a visible Origin. Hidden mode always forces
+  `mode='new'` (a dedicated hidden instance) so it never attaches to or hides the user's open Origin.
+  `OriginSession.connect(visible=False)` must call `_apply_visible(False)` even when
   already connected; `op.set_show(False)` hides the window while tools keep working normally.
   `shutdown_cleanup()` and `detach()` close an owned hidden instance (no invisible orphan) but only
-  detach attached/visible Origins.
+  detach attached/visible Origins, and only when `_owned_window_actually_hidden()` confirms its window
+  is still hidden (an external `.opju` double-click may have revealed it).
+- **Origin launch path (important)**: when no Origin is running, `OriginSession.connect` launches
+  `Origin64.exe` normally (`find_origin_executable()` -> `_launch_normal_origin_and_attach()`) and
+  attaches via `ApplicationSI()`, verifying the exact PID. In hidden mode it launches with `SW_HIDE`
+  so there is no visible startup flash. Do not revert to pure COM activation
+  (`OriginExt.Application()`/`ApplicationSI()` when none running): it starts `-Embedding`, which
+  silently swallows shell `.opju` DDE double-click opens. When `mode='new'` is requested while another
+  Origin is already running, the dedicated MCP instance is still COM-activated, then
+  `_spawn_hidden_dde_shield()` starts a hidden normally-launched companion Origin as the DDE target;
+  `hidden_guard` reveals it on external project open and cleanup leaves visible companions running.
 - **Native objects only**: fitted/smoothed curves are written as new worksheet columns and
   plotted as live Origin data; keep source columns intact unless explicitly requested.
+- **Default plot style**: new graphs/layers use inward axis ticks (`gl.obj.SetNumProp("tickstyle", 2)`),
+  Times New Roman for Latin text, and 宋体/SimSun for Chinese runs wrapped as Origin rich-text
+  `\f:宋体(...)` (`styling.apply_default_graph_style`, `lt_utils.wrap_cjk_font`). Apply it on plot
+  creation, merge and new layers; explicit `origin_format` args/presets override it. Avoid wrapping
+  text that already contains `\f:`.
 
 ## Critical Origin 2027 / COM Gotchas
 
@@ -116,14 +139,25 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
 - **Never attach a debugger that blanket-`DBG_CONTINUE`s exceptions** when diagnosing Origin:
   it alters Origin's internal `COKPageManager` state and creates artificial deterministic crashes.
   Validate stability with real integration runs without a debugger.
+- **`.opju` double-click / COM `-Embedding`**: `OriginExt.Application()`, and `ApplicationSI()` when no
+  Origin exists, start `Origin64.exe -Embedding`; embedded instances accept shell `.opju` DDE opens
+  but silently ignore them (no title/window change, no new PID). A normally launched `Origin64.exe`
+  handles the open, even when hidden (`@VIS=0`), and reveals the project. `ApplicationSI()` attaches
+  to the oldest normal Origin, not the newest/foreground one; always verify the attached PID before
+  hiding or closing. Parent `bridge.py` handles `hidden_external_open` events from `hidden_guard` by
+  calling `session.action show`; host `host_worker` sets a `command_busy` event around dispatch so the
+  guard ignores MCP's own opens. DDE shield companions are started with `SW_HIDE`; if still hidden and
+  unmodified they receive `WM_CLOSE` on cleanup, while visible ones are left running for the user.
 
 ## Safety Rules (non-negotiable)
 
 - **Never close/kill a user's pre-existing Origin**. Only close an Origin created by this service
-  in `mode="new"` (`session.owned == True`) via `session.close_owned(confirm=True)` / its own COM
-  handle. Default `attach`/shutdown/detach releases COM (`Exit(True)`) and never closes the user's
-  Origin; the exception is an owned **hidden** instance (silent mode), which `detach()` /
-  `shutdown_cleanup()` close on purpose so it does not leak as an invisible process.
+  (`session.owned == True`) via `session.close_owned(confirm=True)` / its own COM handle. Default
+  `attach`/shutdown/detach releases COM (`Exit(True)`) and never closes the user's Origin; the
+  exception is an owned **hidden** instance (silent mode) whose window is actually hidden, which
+  `detach()` / `shutdown_cleanup()` close on purpose so it does not leak as an invisible process.
+  `find_origin_executable()` launches normally only when no Origin is running; when another Origin is
+  already running, never attach to or hide it for `mode='new'`/`--hidden`.
 - **Never discard unsaved work**: `origin_project(action='new'/'open')` blocks when `IsModified`
   unless `save_path` is provided or `discard_unsaved=True` is explicit.
 - Integration tests must record `pre_pids = origin_pids()`, close only the owned test PID, and
@@ -144,8 +178,10 @@ No ruff/lint config is committed; if ruff is available, check for undefined name
   in parent.
 - Unit tests use `FakeBridge`/fake sessions and must not launch Origin. Real-Origin tests require
   `pytest.mark.integration` and `ORIGIN_MCP_RUN_INTEGRATION=1`; `tests/conftest.py` skips them
-  otherwise. Keep `test_tools_unit.py` / `test_mcp_wire.py` read-only tool annotations and
-  `is_error=True` semantics intact.
+  otherwise. `test_hidden_guard_origin.py` skips itself when a pre-existing Origin is running; it
+  verifies hidden mode still auto-shows on an external title change. Keep `test_tools_unit.py` /
+  `test_mcp_wire.py` read-only tool annotations and `is_error=True` semantics intact. Current baseline:
+  100 unit tests, 10 integration tests, 10/10 evals, 4/4 workflow scenarios.
 - When changing plotting/layout/styling/preview code, run the full integration suite and visually
   inspect updated PNGs in `build/integration_report/pngs/` (and `build/workflow_outputs/Graph*.png`
   after `workflow_scenarios.py`). Read `README.md` or `README.zh.md` architecture/safety sections

@@ -14,10 +14,22 @@ from .lt_utils import (
     color_lt_expr,
     col_display_title,
     find_new_graphs,
+    resolve_cjk_font_name,
     set_legend_for_first_n,
+    wrap_cjk_font,
 )
 from .recipes import Recipe, find_recipe, recipe_catalog
 from .session import OriginSession
+
+
+def _apply_default_plot_style(session: OriginSession, gp: Any, layers: list[int] | None = None) -> None:
+    """Apply default inward ticks + Times New Roman / 宋体 fonts without failing the plot call."""
+    try:
+        from .styling import apply_default_graph_style
+
+        apply_default_graph_style(session, gp, layers=layers)
+    except Exception:
+        pass
 
 
 def _resolve_source_sheet(session: OriginSession, params: dict[str, Any]):
@@ -354,6 +366,8 @@ def create_plot(session: OriginSession, params: dict[str, Any]) -> dict[str, Any
                 pass
         clean_axis_titles(session, gl, x_title=params.get("x_title"), y_title=params.get("y_title"), z_title=params.get("z_title"), x_fallback=x_fb, y_fallback=y_fb, z_fallback=z_fb, three_d=(recipe.category == "three_d"))
         out_extra = {"plot_type": recipe.key, "template": tpl, "source_kind": "matrix", "matrix_ref": ms.lt_range(False)}
+        if not target_graph:
+            _apply_default_plot_style(session, gp)
         # Release all Plot/DataPlot wrappers before expgraph preview (see main return note below).
         main_plots = p = pl = pls = None  # noqa: F841
         gc.collect()
@@ -544,6 +558,8 @@ def create_plot(session: OriginSession, params: dict[str, Any]) -> dict[str, Any
         gp, r = _run_lt_new_graph(session, script)
         gl = gp[0]
         out_extra = {"plot_type": recipe.key, "template": template, "data_sheet_ref": data_sheet_ref, "errstats": errstats}
+        if not target_graph:
+            _apply_default_plot_style(session, gp)
         main_plots = p = pl = pls = None  # noqa: F841
         gc.collect()
         return _preview_and_summary(session, gp, params, out_extra)
@@ -790,6 +806,8 @@ def create_plot(session: OriginSession, params: dict[str, Any]) -> dict[str, Any
         "template": template,
         "data_sheet_ref": data_sheet_ref,
     }
+    if not target_graph:
+        _apply_default_plot_style(session, gp)
     # IMPORTANT: expgraph rebuilds plot automation objects during offscreen export. If any
     # DataPlot/Plot COM wrapper (e.g. main_plots from add_loop or loop variable p) is still
     # referenced in this stack frame during export, Origin corrupts that curve's DataPlot
@@ -905,6 +923,7 @@ def graph_layout(session: OriginSession, params: dict[str, Any]) -> dict[str, An
         if not newn:
             raise OriginMcpError(f"合并多图失败（merge_graph 返回 {r}）", hint="确认传入的 graphs 名称都是存在的独立图窗口")
         gp = op.find_graph(newn[0])
+        _apply_default_plot_style(session, gp)
         out = _preview_and_summary(session, gp, params, {
             "action": "merge", "merged_from": resolved, "keep_source": bool(keep),
             "source_graphs_still_present": [n for n in resolved if n in all_graph_names(op)] if keep else [],
@@ -985,6 +1004,7 @@ def graph_layout(session: OriginSession, params: dict[str, Any]) -> dict[str, An
                 gp.lt_exec("win -u;")
             except Exception:
                 pass
+        _apply_default_plot_style(session, gp, layers=[new_layer_num])
         p = None  # release added-plot wrapper before preview export
         gc.collect()
         out = _preview_and_summary(session, gp, params, {"action": action, "new_layer": new_layer_num, "layer_type": ltype, "added_plots": added_plots})
@@ -1052,6 +1072,9 @@ def annotate_graph(session: OriginSession, params: dict[str, Any]) -> dict[str, 
             text = str(it.get("text") or "")
             if not text:
                 continue
+            cjk_name = resolve_cjk_font_name(po)
+            if cjk_name:
+                text = wrap_cjk_font(text, cjk_name)
             if it.get("bold"):
                 text = f"\\b({text})"
             x = it.get("x")
@@ -1061,6 +1084,12 @@ def annotate_graph(session: OriginSession, params: dict[str, Any]) -> dict[str, 
                 results.append({"type": kind, "ok": False})
                 continue
             lbl.set_int("attach", int(it.get("attach", 0)))
+            try:
+                from .styling import apply_default_text_font
+
+                apply_default_text_font(session, lbl)
+            except Exception:
+                pass
             if x is not None:
                 lbl.set_float("x1", float(x))
             if y is not None:

@@ -283,8 +283,8 @@ def test_env_flag_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_session_default_visible_and_connect_visible_false_hides(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert OriginSession()._last_visible is True
-    assert OriginSession(default_visible=False)._last_visible is False
+    assert OriginSession()._last_visible is False  # hidden/silent is the default
+    assert OriginSession(default_visible=True)._last_visible is True
 
     s = OriginSession(default_mode="new", default_visible=False)
     monkeypatch.setattr(s, "_is_connected", lambda: True)
@@ -313,6 +313,11 @@ def test_host_dispatcher_hidden_env_creates_hidden_new_session(monkeypatch: pyte
 
     monkeypatch.setattr(host_handlers, "OriginSession", FakeSession)
     monkeypatch.delenv("ORIGIN_MCP_MODE", raising=False)
+
+    # Default (env unset): hidden dedicated Origin
+    monkeypatch.delenv("ORIGIN_MCP_VISIBLE", raising=False)
+    host_handlers.build_dispatcher()
+    assert captured == {"mode": "new", "visible": False}
 
     monkeypatch.setenv("ORIGIN_MCP_VISIBLE", "0")
     host_handlers.build_dispatcher()

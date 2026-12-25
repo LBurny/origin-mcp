@@ -11,11 +11,11 @@ Plot and analyze in context. Create live Origin graphs, style them, fit or smoot
 - Native Origin objects: every graph, worksheet, matrix, curve, and fit curve is a live editable Origin object, never a static image.
 - 57 plotting recipes: line, scatter, bar, column, box, violin, histogram, error bar, density, polar, ternary, contour, 3D, and offset stack plots.
 - Layout and annotation: multi-panel merge, double Y, inset, axis linking, text, arrows, reference lines, and labels.
-- Styling: built-in presets and detailed controls for axes, curves, legend, fonts, and page layout.
+- Styling: default inward axis ticks and Times New Roman for English plus 宋体 for Chinese, with built-in presets and detailed controls for axes, curves, legend, fonts, and page layout.
 - Data sources: CSV, TSV, text, Excel, npy, npz, conversation arrays, pasted tables, and existing Origin windows.
 - Analysis: linear, polynomial, and nonlinear fits with live fit curves, plus smoothing that keeps source columns intact by default.
 - Export and projects: PNG, JPG, TIF, BMP, GIF, PDF, EPS, SVG, EMF, PSD, and .opju save and open with unsaved change protection.
-- Silent mode: create a hidden dedicated Origin instance for background plotting without touching an existing Origin instance.
+- Hidden by default: plotting runs in a dedicated hidden Origin instance without touching or popping up an existing Origin window; use `--visible` when you want to watch or edit interactively.
 - Transports: stdio by default, and optional loopback streamable HTTP for sharing one Origin session.
 
 ## Requirements
@@ -43,7 +43,7 @@ Add the server as a local command connector:
   "mcpServers": {
     "origin-mcp": {
       "command": "C:\\path\\to\\origin-mcp\\.venv\\Scripts\\origin-mcp.exe",
-      "args": ["--transport", "stdio", "--mode", "attach"]
+      "args": ["--transport", "stdio"]
     }
   }
 }
@@ -52,20 +52,25 @@ Add the server as a local command connector:
 Or run directly:
 
 ```bash
-.venv/Scripts/origin-mcp.exe --transport stdio --mode attach
+.venv/Scripts/origin-mcp.exe --transport stdio            # hidden background Origin (default)
+.venv/Scripts/origin-mcp.exe --transport stdio --visible  # show the Origin window
 ```
 
 The server speaks MCP over stdio. See the `examples` directory for Cursor, VS Code, and streamable HTTP configurations.
 
-## Silent mode
+## Hidden mode (default)
 
-Start the server with `--hidden` or set `ORIGIN_MCP_VISIBLE=0`:
+By default the server plots silently in a hidden dedicated Origin instance. The first Origin call creates it with mode new, so it never attaches to or hides an existing Origin window. Plotting, fitting, and export tools work normally and return PNG previews. Use `origin_session(action="show")` to display the window when you want to inspect or edit interactively and `origin_session(action="hide")` to hide it again. The hidden instance closes when the server exits or when detached while still hidden; save the project with `origin_project(action="save", file="...")` before exit if you need to keep it.
+
+To opt in to a visible Origin instead, start with `--visible` or set `ORIGIN_MCP_VISIBLE=1`:
 
 ```bash
-.venv/Scripts/origin-mcp.exe --transport stdio --hidden
+.venv/Scripts/origin-mcp.exe --transport stdio --visible
 ```
 
-The first Origin call creates a dedicated hidden Origin instance with mode new, even when attach mode is configured. Plotting, fitting, and export tools work normally and return PNG previews. The hidden instance closes when the server exits or when detached while still hidden. Use `origin_session(action="show")` to display it and `origin_session(action="hide")` to hide it again. Save the project with `origin_project(action="save", file="...")` before exit if you need to keep it.
+`--hidden` (or `ORIGIN_MCP_VISIBLE=0`) is still accepted and explicitly selects hidden mode.
+
+New plots use inward axis ticks, Times New Roman for English text, and 宋体 for Chinese text by default; `origin_format` can override these styles.
 
 Origin registers itself as the DDE server for `.opju` files, so double-clicking a project while a hidden instance is running hands the open request to that hidden instance. origin-mcp watches the hidden instance's window title and modal dialogs and automatically shows the Origin window when an external open changes them, so the project becomes visible instead of appearing to do nothing.
 
@@ -109,15 +114,16 @@ CLI options:
 
 - `--transport`: `stdio` by default, or `streamable-http`
 - `--host`, `--port`, `--path`: streamable HTTP bind settings, defaults `127.0.0.1`, `8765`, `/mcp`
-- `--mode`: `attach` by default, or `new`
-- `--hidden`: hidden dedicated Origin instance, equivalent to `ORIGIN_MCP_VISIBLE=0`
+- `--mode`: connection mode when visible: `attach` (default with `--visible`) or `new`; hidden mode always forces `new`
+- `--hidden`: hidden dedicated Origin instance (default), equivalent to `ORIGIN_MCP_VISIBLE=0`
+- `--visible`: show the Origin window, honoring `--mode` / `ORIGIN_MCP_MODE` (equivalent to `ORIGIN_MCP_VISIBLE=1`)
 - `--allow-remote`: allow non-loopback HTTP binding
 - `--log-level`: log level, default `INFO`
 
 Environment variables:
 
 - `ORIGIN_MCP_MODE`: default connection mode
-- `ORIGIN_MCP_VISIBLE`: set to `0`, `false`, `no`, or `off` for silent mode
+- `ORIGIN_MCP_VISIBLE`: hidden mode is the default; set to `1`, `true`, `yes`, or `on` to show the Origin window
 - `ORIGIN_MCP_PREVIEW_DIR`: custom preview PNG directory
 - `ORIGIN_MCP_RUN_INTEGRATION`: set to `1` to run real Origin integration tests
 
@@ -147,6 +153,6 @@ uv run python evals/workflow_scenarios.py
 
 - COM isolation: originpro and OriginExt run only in a dedicated host child process. The MCP server communicates with it over framed JSON IPC, keeping the parent responsive while Origin is busy.
 - Dialog watchdog: the parent process safely dismisses only modal dialogs belonging to the target Origin PID while a request is in flight.
-- User Origin protection: the server never closes or kills an existing Origin instance. Default detach and shutdown only release COM. An owned hidden instance from silent mode is closed on exit or detach to avoid an invisible process.
+- User Origin protection: the server never closes or kills an existing Origin instance. Default detach and shutdown only release COM. The owned hidden instance from default silent mode is closed on exit or detach to avoid an invisible process.
 - Unsaved work protection: `origin_project` refuses to open or create projects when Origin has unsaved changes unless `save_path` or `discard_unsaved=True` is provided.
 - Local security: `origin_labtalk` executes arbitrary LabTalk scripts. HTTP transport binds to loopback by default and refuses non-loopback addresses unless `--allow-remote` is set.

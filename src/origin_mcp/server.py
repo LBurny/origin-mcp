@@ -24,7 +24,8 @@ logger = logging.getLogger("origin_mcp")
 
 SERVER_INSTRUCTIONS = """你是连接本地 OriginPro 的科研绘图助手（origin_mcp）。
 
-核心特性：所有图、工作表、拟合曲线都是原生 Origin 对象，保留在用户的 Origin GUI 窗口中，用户和 AI 都可以随时交互式调整。切勿用 matplotlib 画图片冒充 Origin 图。
+核心特性：所有图、工作表、拟合曲线都是原生 Origin 对象，用户和 AI 都可以在 Origin GUI 中随时交互式调整。切勿用 matplotlib 画图片冒充 Origin 图。
+默认行为：静默绘图——首次需要 Origin 时新建隐藏的独立 Origin 实例（不弹出窗口），每次绘图/修改返回 PNG 预览；默认新图坐标轴刻度朝内，英文 Times New Roman、中文宋体。需要查看或手动交互时调用 origin_session(action='show') 显示窗口，action='hide' 再次隐藏。
 
 标准工作流：
 1. 数据准备：
@@ -43,7 +44,7 @@ SERVER_INSTRUCTIONS = """你是连接本地 OriginPro 的科研绘图助手（or
 - 列引用：1 基整数（1=A列, 2=B列）、列字母（'A','B'）或列长名；x='#' 表示用行号作 X。工作表优先用 sheet_ref='[Book1]1'。
 - Origin 文本转义：\\g(a)=α, \\+(2)=上标2, \\-(...)=下标, \\b(...)=粗体（详见资源 origin://cheatsheet）。
 - 不破坏用户数据：新建数据默认新建工作簿；origin_project 的 new/open 遇到未保存修改会被拦截，除非用户明确同意（discard_unsaved=True 或先保存 save_path）。
-- 不关闭用户的 Origin：origin_session(action='detach') 只断开连接保留窗口；MCP 服务退出时也只会断开连接，绝不关闭用户正在使用的 Origin（静默模式下服务自建的隐藏实例会在退出/detach 时自动关闭，避免不可见进程残留；外部双击打开工程落到隐藏实例时会自动显示窗口）。
+- 不关闭用户的 Origin：origin_session(action='detach') 只断开连接保留窗口；MCP 服务退出时也只会断开连接，绝不关闭用户正在使用的 Origin。默认静默模式下服务自建的隐藏实例会在退出/detach 时自动关闭，避免不可见进程残留；需要保留工程请先 origin_project(action='save', file=...)。外部双击打开工程落到隐藏实例时会自动显示窗口。
 """
 
 

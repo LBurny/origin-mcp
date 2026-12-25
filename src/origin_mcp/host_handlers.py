@@ -32,7 +32,7 @@ def build_dispatcher(busy_event: threading.Event | None = None) -> tuple[
         except Exception:
             pass
 
-    default_visible = env_flag("ORIGIN_MCP_VISIBLE", True)
+    default_visible = env_flag("ORIGIN_MCP_VISIBLE", False)
     if not default_visible:
         # Hidden/silent mode always uses a dedicated hidden Origin rather than hiding the user's instance
         default_mode = "new"

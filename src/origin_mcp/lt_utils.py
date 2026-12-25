@@ -1,7 +1,54 @@
 """Shared LabTalk helpers for child-process domain operations (no import-time COM calls)."""
 from __future__ import annotations
 
+import math
+import re
 from typing import Any
+
+DEFAULT_LATIN_FONT = "Times New Roman"
+DEFAULT_CJK_FONT_CANDIDATES = ("宋体", "SimSun")
+
+# CJK ideographs, CJK punctuation, and fullwidth forms: rendered with the Chinese default font.
+_CJK_RUN_RE = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\u3000-\u303f\uff01-\uff60"
+    r"\U00020000-\U0002ebef]+"
+)
+
+
+def font_index(po: Any, names: str | tuple[str, ...] | list[str]) -> float | None:
+    """Resolve an Origin font index via LabTalk font("Name"); returns None if absent."""
+    candidates = (names,) if isinstance(names, str) else tuple(names)
+    for name in candidates:
+        safe = str(name).replace(chr(34), "")
+        if not safe:
+            continue
+        try:
+            val = float(po.LT_evaluate(f'font("{safe}")'))
+        except Exception:
+            continue
+        if math.isfinite(val) and val > 0:
+            return val
+    return None
+
+
+def resolve_cjk_font_name(po: Any) -> str | None:
+    """Return the installed Chinese font name (宋体 on zh-CN, SimSun on en-US)."""
+    for name in DEFAULT_CJK_FONT_CANDIDATES:
+        if font_index(po, name) is not None:
+            return name
+    return None
+
+
+def wrap_cjk_font(text: str, cjk_font: str | None = None) -> str:
+    """Wrap CJK runs in an Origin font escape so Chinese uses 宋体 while Latin keeps the label font."""
+    s = str(text)
+    if not s or not cjk_font or "\\f:" in s:
+        return s
+    safe = str(cjk_font).replace(chr(34), "")
+    if not safe:
+        return s
+    return _CJK_RUN_RE.sub(lambda m: f"\\f:{safe}({m.group(0)})", s)
 
 
 _NAMED_COLORS = {
@@ -109,7 +156,11 @@ def col_display_title(wks: Any, col0: int | str) -> str:
 def _lt_write_prop_str(po: Any, token_prop: str, value: str) -> bool:
     """Assign a LabTalk string property via LT_set_str bridge so spaces/parens/CJK need no escaping."""
     try:
-        po.LT_set_str("omc_title_val", str(value))
+        text = str(value)
+        cjk_font = resolve_cjk_font_name(po)
+        if cjk_font:
+            text = wrap_cjk_font(text, cjk_font)
+        po.LT_set_str("omc_title_val", text)
         return bool(po.LT_execute(f"{token_prop} = omc_title_val$;"))
     except Exception:
         return False

@@ -39,9 +39,10 @@ def register_session_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         title="Origin 会话状态与连接管理",
         description=(
             "查看 Origin 连接状态，或连接（attach 优先附加到已打开的 Origin，new 新建独立实例）、显示、隐藏、断开 Origin。\n"
-            "注意：连接默认在首次调用绘图/数据/分析工具时按需自动完成；detach 仅释放 COM 连接，绝不关闭用户的 Origin 窗口或工程"
-            "（隐藏模式下由本服务新建的隐藏实例会在 detach/服务退出时关闭，避免不可见进程残留）。\n"
-            "若服务以 --hidden 或 ORIGIN_MCP_VISIBLE=0 启动，首次自动连接会新建隐藏的独立 Origin 实例（静默绘图）；此时若从外部双击打开 .opju（DDE 落到隐藏实例），会自动显示 Origin 窗口。"
+            "注意：默认静默绘图——首次调用绘图/数据/分析工具时自动新建隐藏的独立 Origin 实例（mode=new，visible=False），不弹出窗口；"
+            "需要查看或交互时调用 action='show' 显示窗口，action='hide' 再次隐藏。detach 仅释放 COM 连接，绝不关闭用户的 Origin 窗口或工程"
+            "（本服务新建的隐藏实例会在 detach/服务退出时关闭，避免不可见进程残留；需要保留工程请先 origin_project(action='save')）。"
+            "外部双击打开 .opju（DDE 落到隐藏实例）会自动显示 Origin 窗口。若启动时传 --visible 或 ORIGIN_MCP_VISIBLE=1，则改为可见模式，默认 attach 优先复用已打开的 Origin。"
         ),
         annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False),
     )
@@ -52,9 +53,9 @@ def register_session_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         ] = "status",
         mode: Annotated[
             Literal["attach", "new"] | None,
-            Field(description="connect 时的连接模式：attach 优先附加已打开的 Origin；new 新建本服务专用的独立 Origin 实例；None 使用服务启动配置（默认 attach；--hidden/ORIGIN_MCP_VISIBLE=0 时强制 new 隐藏实例）。"),
+            Field(description="connect 时的连接模式：attach 优先附加已打开的 Origin；new 新建本服务专用的独立 Origin 实例；None 使用服务启动配置（默认隐藏模式强制 new 隐藏实例；传 --visible/ORIGIN_MCP_VISIBLE=1 时默认 attach）。"),
         ] = None,
-        visible: Annotated[bool | None, Field(description="connect 后是否显示 Origin 主窗口（None 使用服务启动配置/保持当前设置；隐藏模式下默认 False）。")] = None,
+        visible: Annotated[bool | None, Field(description="connect 后是否显示 Origin 主窗口（None 使用服务启动配置/保持当前设置；默认隐藏模式为 False，可传 True 临时显示）。")] = None,
     ):
         try:
             b = get_bridge()

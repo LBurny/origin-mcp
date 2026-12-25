@@ -5,7 +5,14 @@ from typing import Any
 
 from .errors import OriginMcpError
 from .formatting import clamp_preview_width
-from .lt_utils import color_int, color_lt_expr
+from .lt_utils import (
+    DEFAULT_LATIN_FONT,
+    color_int,
+    color_lt_expr,
+    font_index,
+    resolve_cjk_font_name,
+    wrap_cjk_font,
+)
 from .session import SCALE_NAME_TO_CODE, OriginSession
 
 
@@ -32,8 +39,8 @@ SCALE_ALIAS_MAP = {
 STYLE_PRESETS: dict[str, dict[str, Any]] = {
     "origin_default": {
         "axes": {
-            "frame": "left_bottom", "tick_direction": "out", "axis_line_width": 1.0,
-            "tick_label_size": 11, "font_family": "Arial", "title_font_size": 13,
+            "frame": "left_bottom", "tick_direction": "in", "axis_line_width": 1.0,
+            "tick_label_size": 11, "font_family": "Times New Roman", "title_font_size": 13,
             "grid": "none", "margins": {"left": 11, "right": 6, "top": 8, "bottom": 13},
             "rescale": True,
         },
@@ -81,6 +88,121 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
         else:
             out[k] = v
     return out
+
+
+DEFAULT_TICK_STYLE_CODE = 2  # TICK_STYLE_MAP["in"]: axis ticks point inward by default
+DEFAULT_TITLE_LABEL_KEYS = ("xb", "yl", "zb", "xf", "yf", "xt", "yt", "yr")
+
+
+def apply_default_text_font(session: OriginSession, label_obj: Any) -> bool:
+    """Set the Latin default font (Times New Roman) on a graph text label."""
+    try:
+        po = session._po()
+    except Exception:
+        return False
+    latin_idx = font_index(po, DEFAULT_LATIN_FONT)
+    if latin_idx is None:
+        return False
+    try:
+        label_obj.set_float("font", float(latin_idx))
+        return True
+    except Exception:
+        return False
+
+
+def apply_default_graph_style(
+    session: OriginSession,
+    gp: Any,
+    *,
+    layers: list[int] | None = None,
+    apply_ticks: bool = True,
+    apply_fonts: bool = True,
+) -> dict[str, Any]:
+    """Apply origin-mcp's default plot style to a graph or selected layers.
+
+    Defaults: inward axis ticks, Times New Roman for Latin text, and 宋体 (SimSun) for
+    Chinese runs via Origin rich-text font escapes. Existing explicit styles can be
+    overridden later with origin_format. Every step is best-effort so unusual graph
+    types or test fakes without full COM objects never break plotting.
+    """
+    try:
+        po = session._po()
+    except Exception:
+        po = None
+    latin_idx = font_index(po, DEFAULT_LATIN_FONT) if po is not None else None
+    cjk_name = resolve_cjk_font_name(po) if po is not None else None
+
+    try:
+        n_layers = int(session.layer_count(gp))
+    except Exception:
+        n_layers = 0
+    target_layers = list(layers) if layers is not None else list(range(1, max(1, n_layers) + 1))
+    applied: set[str] = set()
+
+    for layer_num in target_layers:
+        try:
+            gl = session.resolve_layer(gp, layer_num)
+        except Exception:
+            continue
+        # Activate the target window/layer so layer.x/layer.y LabTalk tokens resolve correctly.
+        try:
+            gp.activate()
+        except Exception:
+            pass
+        try:
+            gl.activate()
+        except Exception:
+            pass
+
+        if apply_ticks:
+            try:
+                gl.obj.SetNumProp("tickstyle", DEFAULT_TICK_STYLE_CODE)
+                applied.add("tick_direction")
+            except Exception:
+                pass
+
+        if apply_fonts and latin_idx is not None:
+            safe_latin = DEFAULT_LATIN_FONT.replace('"', "")
+            try:
+                gl.lt_exec(
+                    f'layer.x.label.font = font("{safe_latin}"); '
+                    f'layer.y.label.font = font("{safe_latin}");'
+                )
+                applied.add("tick_label_font")
+            except Exception:
+                pass
+
+            for lbl_key in DEFAULT_TITLE_LABEL_KEYS:
+                try:
+                    lb = gl.label(lbl_key)
+                except Exception:
+                    lb = None
+                if lb is None:
+                    continue
+                try:
+                    lb.set_float("font", float(latin_idx))
+                except Exception:
+                    pass
+                if cjk_name:
+                    try:
+                        cur = str(lb.text or "")
+                        wrapped = wrap_cjk_font(cur, cjk_name)
+                        if wrapped != cur:
+                            lb.text = wrapped
+                            applied.add("cjk_font_escape")
+                    except Exception:
+                        pass
+                applied.add("axis_title_font")
+
+            try:
+                leg = gl.label("legend")
+                if leg is not None:
+                    leg.set_float("font", float(latin_idx))
+                    applied.add("legend_font")
+            except Exception:
+                pass
+
+    return {"applied": sorted(applied)}
 
 
 def _scale_code(val: Any) -> int:
@@ -148,7 +270,11 @@ def _apply_axes_style(session: OriginSession, gl: Any, spec: dict[str, Any], *, 
     for ax, lbl_key in (("x", "xb"), ("y", "yl"), ("z", "zb")):
         tval = spec.get(f"{ax}_title")
         if tval is not None:
-            gl.axis(ax).title = str(tval)
+            title_text = str(tval)
+            cjk_name = resolve_cjk_font_name(po)
+            if cjk_name:
+                title_text = wrap_cjk_font(title_text, cjk_name)
+            gl.axis(ax).title = title_text
             applied.append(f"{ax}_title")
         lb = None
         try:

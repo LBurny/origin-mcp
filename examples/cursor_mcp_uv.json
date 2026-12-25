@@ -10,10 +10,7 @@
         "origin-mcp",
         "--transport",
         "stdio"
-      ],
-      "env": {
-        "ORIGIN_MCP_MODE": "attach"
-      }
+      ]
     }
   }
 }

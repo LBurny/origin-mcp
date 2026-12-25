@@ -312,3 +312,97 @@ def test_set_formula_auto_creates_missing_column_letter() -> None:
     out = sheet_ops(FakeSession(), {"action": "set_formula", "sheet_ref": "[CsvImport]1", "col": "D", "formula": "col(B)*2"})
     assert out["col"] == "D" and out["n_cols"] == 4
     assert out["preview"][:4] == [2.4, 4.6, 6.8, 8.2]
+
+
+def test_wrap_cjk_font_and_font_resolution() -> None:
+    from origin_mcp.lt_utils import font_index, resolve_cjk_font_name, wrap_cjk_font
+
+    class FakePo:
+        def LT_evaluate(self, expr: str) -> float:
+            if 'Times New Roman' in expr:
+                return 295.0
+            if '宋体' in expr:
+                return 323.0
+            return 0.0
+
+    po = FakePo()
+    assert font_index(po, ("Arial", "Times New Roman")) == 295.0
+    assert font_index(po, ("SimSun",)) is None
+    assert resolve_cjk_font_name(po) == "宋体"
+    assert wrap_cjk_font("时间 Time (s)", "宋体") == "\\f:宋体(时间) Time (s)"
+    assert wrap_cjk_font("Signal", "宋体") == "Signal"
+    existing = "已有 " + "\\f:宋体(时间)"
+    assert wrap_cjk_font(existing, "宋体") == existing
+    assert wrap_cjk_font("\\b(中文)", "宋体") == "\\b(\\f:宋体(中文))"
+    assert wrap_cjk_font("中文", None) == "中文"
+
+
+def test_apply_default_graph_style_sets_inward_ticks_and_fonts() -> None:
+    from origin_mcp.styling import apply_default_graph_style
+
+    class FakePo:
+        def LT_evaluate(self, expr: str) -> float:
+            if "Times New Roman" in expr:
+                return 295.0
+            if "宋体" in expr:
+                return 323.0
+            return 0.0
+
+    class FakeLabel:
+        def __init__(self, text: str) -> None:
+            self.text = text
+            self.floats: dict[str, float] = {}
+
+        def set_float(self, key: str, value: float) -> None:
+            self.floats[key] = value
+
+    class FakeLayerObj:
+        def __init__(self) -> None:
+            self.props: dict[str, float] = {}
+
+        def SetNumProp(self, key: str, value: float) -> None:
+            self.props[key] = value
+
+    class FakeGl:
+        def __init__(self) -> None:
+            self.obj = FakeLayerObj()
+            self.lt: list[str] = []
+            self.labels = {
+                "xb": FakeLabel("时间 Time (s)"),
+                "yl": FakeLabel("信号 Signal"),
+                "legend": FakeLabel("\\l(1) %(1)"),
+            }
+
+        def activate(self) -> None:
+            pass
+
+        def lt_exec(self, script: str) -> None:
+            self.lt.append(script)
+
+        def label(self, name: str):
+            return self.labels.get(name)
+
+    class FakeGp:
+        def activate(self) -> None:
+            pass
+
+    gl = FakeGl()
+
+    class FakeSession:
+        def _po(self):
+            return FakePo()
+
+        def layer_count(self, _gp) -> int:
+            return 1
+
+        def resolve_layer(self, _gp, _n: int):
+            return gl
+
+    res = apply_default_graph_style(FakeSession(), FakeGp())
+    assert gl.obj.props["tickstyle"] == 2
+    assert gl.lt and 'layer.x.label.font = font("Times New Roman")' in gl.lt[0]
+    assert gl.labels["xb"].floats["font"] == 295.0
+    assert gl.labels["xb"].text == "\\f:宋体(时间) Time (s)"
+    assert gl.labels["yl"].text == "\\f:宋体(信号) Signal"
+    assert gl.labels["legend"].floats["font"] == 295.0
+    assert "tick_direction" in res["applied"] and "axis_title_font" in res["applied"]

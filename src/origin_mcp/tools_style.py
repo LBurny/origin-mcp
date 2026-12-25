@@ -19,11 +19,12 @@ def register_style_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         title="图形样式美化与出版预设",
         description=(
             "修改 Origin 图坐标轴、曲线、图例样式（原生 Origin 属性，用户在 GUI 中仍可继续手动调整）。返回修改后的图层状态和 PNG 预览。\n"
-            "预设 preset: 'origin_default'（Origin 经典左下轴外刻度）、'clean'（四边框内刻度无框图例）、'nature'（Nature 期刊风格左下轴）、'acs'（ACS 风格四边框内刻度）。\n"
+            "预设 preset: 'origin_default'（默认左下轴内刻度、Times New Roman）、'clean'（四边框内刻度无框图例）、'nature'（Nature 期刊风格左下轴）、'acs'（ACS 风格四边框内刻度）。\n"
+            "绘图默认样式为刻度朝内、英文 Times New Roman、中文宋体；不传 font_family/tick_direction 时不会覆盖这些默认值。\n"
             "axes 字典常用键: x_title/y_title/z_title, x_scale/y_scale('linear'|'log10'|'ln'|'log2'|'probability'|...), "
             "x_from/x_to/y_from/y_to 或 x_limits=[min,max]/y_limits=[min,max], x_step/y_step, frame('full'|'left_bottom'|'none'), "
             "tick_direction('in'|'out'|'inout'|'none'), tick_label_size, title_font_size, axis_line_width, minor_ticks, "
-            "grid('none'|'major'|'minor'|'both'), font_family(如 'Arial'), margins({left,right,top,bottom} 页边距%；多图层/合并面板图的预设会自动保留已排好的图层位置，仅显式传 axes.margins 时才调整)。\n"
+            "grid('none'|'major'|'minor'|'both'), font_family(默认 'Times New Roman'；中文自动使用宋体), margins({left,right,top,bottom} 页边距%；多图层/合并面板图的预设会自动保留已排好的图层位置，仅显式传 axes.margins 时才调整)。\n"
             "plots 字典常用键: color('#D62728' 或 'red' 或颜色列表), line_width(pt), line_style('solid'|'dash'|'dot'), "
             "connection('line'|'scatter'|'spline'|'step_horz'|...), symbol_kind('circle'|'square'|'triangle'|'none'|...), "
             "symbol_size, symbol_interior('solid'|'open'|'hollow'), transparency(0-100), colormap(如 'Maple.pal'), fill_color。\n"
@@ -62,7 +63,7 @@ def register_style_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         tick_direction: Annotated[str | None, Field(description="刻度方向：'in'/'out'/'inout'/'none'。")] = None,
         tick_label_size: Annotated[int | None, Field(description="刻度标签字号（pt）。")] = None,
         axis_line_width: Annotated[float | None, Field(description="坐标轴线宽（pt）。")] = None,
-        font_family: Annotated[str | None, Field(description="坐标轴/标题字体（如 'Arial'）。")] = None,
+        font_family: Annotated[str | None, Field(description="坐标轴/标题英文字体（默认 'Times New Roman'；中文自动用宋体）。")] = None,
         title_font_size: Annotated[int | None, Field(description="轴标题字号（pt）。")] = None,
         color: Annotated[str | list[str] | None, Field(description="曲线颜色快捷参数：单个颜色（如 '#D62728'/'red'）或按曲线顺序的颜色列表。")] = None,
         line_width: Annotated[float | None, Field(description="曲线线宽（pt）快捷参数。")] = None,

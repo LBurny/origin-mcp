@@ -500,14 +500,21 @@ def test_cli_hidden_and_env_connection_defaults(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.delenv("ORIGIN_MCP_VISIBLE", raising=False)
     monkeypatch.delenv("ORIGIN_MCP_MODE", raising=False)
 
-    assert resolve_connection_defaults(parser.parse_args([])) == ("attach", True)
+    # Default is silent hidden mode with a dedicated new Origin (never hides an existing Origin)
+    assert resolve_connection_defaults(parser.parse_args([])) == ("new", False)
+    assert resolve_connection_defaults(parser.parse_args(["--mode", "attach"])) == ("new", False)
     assert resolve_connection_defaults(parser.parse_args(["--hidden"])) == ("new", False)
     # Hidden mode always uses a dedicated new hidden Origin, never attaches to/hides an existing one
     assert resolve_connection_defaults(parser.parse_args(["--hidden", "--mode", "attach"])) == ("new", False)
+    # Explicit --visible opts in to a visible Origin
+    assert resolve_connection_defaults(parser.parse_args(["--visible"])) == ("attach", True)
+    assert resolve_connection_defaults(parser.parse_args(["--visible", "--mode", "new"])) == ("new", True)
 
     monkeypatch.setenv("ORIGIN_MCP_VISIBLE", "0")
     assert resolve_connection_defaults(parser.parse_args([])) == ("new", False)
     assert resolve_connection_defaults(parser.parse_args(["--mode", "attach"])) == ("new", False)
+    # CLI --visible overrides env ORIGIN_MCP_VISIBLE=0
+    assert resolve_connection_defaults(parser.parse_args(["--visible"])) == ("attach", True)
     monkeypatch.setenv("ORIGIN_MCP_MODE", "attach")
     assert resolve_connection_defaults(parser.parse_args([])) == ("new", False)
 
@@ -515,6 +522,8 @@ def test_cli_hidden_and_env_connection_defaults(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("ORIGIN_MCP_MODE", "new")
     assert resolve_connection_defaults(parser.parse_args([])) == ("new", True)
     assert resolve_connection_defaults(parser.parse_args(["--mode", "attach"])) == ("attach", True)
+    # --hidden still wins over env visible=1
+    assert resolve_connection_defaults(parser.parse_args(["--hidden"])) == ("new", False)
 
 
 def test_resources_read_in_process(tmp_path: Path) -> None:

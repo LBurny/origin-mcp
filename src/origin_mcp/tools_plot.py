@@ -62,7 +62,7 @@ def register_plot_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
         name="origin_plot",
         title="科研绘图（57 种内置图型 + 任意 Origin 模板）",
         description=(
-            "在 Origin 中创建原生、可交互编辑的图窗口，返回图名、图层结构和 PNG 预览图（图本身保留在 Origin GUI 中供用户继续微调）。\n"
+            "在 Origin 中创建原生、可交互编辑的图窗口，返回图名、图层结构和 PNG 预览图（图本身保留在隐藏/可见 Origin 中供用户继续微调，可用 origin_session(action='show') 显示窗口）。\n"
             "先传 plot_type='list' 可查看全部内置图型（纯本地查询，不启动 Origin），包括：line/scatter/line_symbol/spline/step_horz/step_vert/area/lollipop、"
             "column/grouped_column/bar/stacked_column/stacked_bar/percent_stacked_*/stacked_area/floating_bar、box/violin/histogram/errorbar_y/errorbar_x/errorbar_xy、"
             "grouped_summary_bar/bubble/color_mapped_scatter/bubble_color/marginal/hexbin/density_heatmap、pie/doughnut/polar_line/polar_scatter/radar/windrose、"
@@ -71,7 +71,8 @@ def register_plot_tools(mcp: Any, get_bridge: BridgeGetter) -> None:
             "矩阵图（heatmap/contour/surface_3d 等）：传 matrix=matrix_ref（如 '[MBook1]1'）。\n"
             "自定义模板：传 template='Origin模板名' 并配合 plot_type='custom'（只传 template 时也会自动按模板自定义模式处理），可用 origin_search_templates 查找模板名。\n"
             "叠加到已有图：传 target_graph='Graph1'（可配合 layer 指定图层序号）。\n"
-            "默认不做额外样式覆盖（保留各配方验证过的外观）；如需美化可传 style_preset='clean'|'nature'|'acs'|'origin_default' 或 axes/plots/legend 参数。"
+            "默认样式：坐标轴刻度朝内（tick_direction='in'），英文 Times New Roman、中文宋体（自动处理中英混排），不覆盖各配方验证过的其他外观；"
+            "如需改样式可传 style_preset='clean'|'nature'|'acs'|'origin_default' 或 axes/plots/legend 参数（显式参数优先）。"
         ),
         annotations=PLOT_CREATE,
     )

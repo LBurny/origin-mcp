@@ -30,16 +30,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Default Origin connection mode when Origin is first needed: attach (reuse open Origin if present) "
-            "or new (dedicated instance). Default: attach, or new when --hidden / ORIGIN_MCP_VISIBLE=0"
+            "or new (dedicated instance). Default: new and hidden unless --visible / ORIGIN_MCP_VISIBLE=1"
         ),
     )
-    p.add_argument(
+    vis_group = p.add_mutually_exclusive_group()
+    vis_group.add_argument(
         "--hidden",
         action="store_true",
         help=(
-            "Start Origin hidden for silent background plotting (sets initial visible=False and forces "
-            "mode='new' for a dedicated hidden instance, overriding --mode/ORIGIN_MCP_MODE). "
+            "Start Origin hidden for silent background plotting (default; sets initial visible=False and "
+            "forces mode='new' for a dedicated hidden instance, overriding --mode/ORIGIN_MCP_MODE). "
             "Equivalent: ORIGIN_MCP_VISIBLE=0"
+        ),
+    )
+    vis_group.add_argument(
+        "--visible",
+        action="store_true",
+        help=(
+            "Show the Origin window for interactive work (opt in to visible mode; honors --mode/ORIGIN_MCP_MODE, "
+            "default attach). Equivalent: ORIGIN_MCP_VISIBLE=1"
         ),
     )
     p.add_argument(
@@ -55,14 +64,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def resolve_connection_defaults(args: argparse.Namespace) -> tuple[str, bool]:
     """Resolve (mode, visible) from CLI args and ORIGIN_MCP_MODE / ORIGIN_MCP_VISIBLE.
 
-    Hidden mode (--hidden or ORIGIN_MCP_VISIBLE=0) always forces visible=False and
-    mode='new' (a dedicated hidden Origin), even if attach mode is configured: silently
-    attaching to and hiding the user's existing Origin would be surprising and unsafe.
+    Plotting is hidden by default: unless --visible or ORIGIN_MCP_VISIBLE=1 is set,
+    Origin starts in silent mode (visible=False, mode='new' dedicated hidden instance),
+    even if attach mode is configured. Silently attaching to and hiding the user's
+    existing Origin would be surprising and unsafe. --hidden always forces hidden mode.
     Use origin_session(action='connect', mode='attach', visible=False) at runtime if
     attaching to an existing Origin in hidden state is truly intended.
     """
-    hidden = bool(getattr(args, "hidden", False)) or not env_flag("ORIGIN_MCP_VISIBLE", True)
-    if hidden:
+    if bool(getattr(args, "hidden", False)):
+        return "new", False
+    if bool(getattr(args, "visible", False)):
+        visible = True
+    else:
+        visible = env_flag("ORIGIN_MCP_VISIBLE", False)
+    if not visible:
         return "new", False
     env_mode = os.environ.get("ORIGIN_MCP_MODE", "").strip().casefold()
     mode = getattr(args, "mode", None) or env_mode
